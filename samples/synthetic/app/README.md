@@ -20,6 +20,8 @@ python samples/synthetic/app/generate_app_samples.py
 | `expected_person_groups.csv` | 23 groups of records that should share one `person_id` if every pair is decided as in the answer key. Use this to test the export grouping. |
 | `decisions_example.csv` | A small audit log covering `same`, `different` and `undo`. |
 | `invalid/` | Deliberately broken files for testing upload validation (see below). |
+| `run2/` | A second set: the pipeline's next run, for testing re-uploads (see below). |
+| `collision/` | The first set with every record ID given to a different student (see below). |
 
 ## Scenarios covered
 
@@ -59,6 +61,43 @@ This assumes `undo` reverts the most recent active decision for that pair (to be
 | `M1_nickname` | same, undo | **pending** (back in the queue) |
 | `M3_dob_day_month_swapped` | different, undo, same | **same** |
 | `H4_chain_open_ab` | same | **same** |
+
+## `run2/`: the pipeline's next run
+
+A second set that looks like running ingest and dedup again a year later. Use it to test
+re-uploading in the middle of reviewing.
+
+- **Record IDs don't change.** All 163 records that are still there keep their IDs, so decisions
+  carry over.
+- **33 new records** from two 2026-27 rosters (Special Games 2027, Unified Basketball 2027), IDs
+  `rec_000169` and up. 13 are part of new pairs and 20 are singletons.
+- **5 records are gone** (listed in `removed_records.csv`). One is Ava Lopez, so the twins pair
+  `M12` disappears, along with its decision in `decisions_example.csv`.
+- **Two pairs were rescored,** as if dedup's weights were tuned: `M1_nickname` 8 → 9 and
+  `M16_same_name_dob_far_apart` 5 → 4 (now hidden by the default filter).
+- **11 new pairs** (scenarios starting with `R2_`): returning students matching their old records,
+  a student who moved counties, a record whose DOB is now known, a third "Michael Smith", a
+  same-DOB look-alike, new twins, and a duplicate between the two new rosters.
+- **Grace Kim gets a 4th record.** Her group grows from 3 to 4, and her `person_id` should stay the
+  same as after the first set.
+
+Totals: 196 records, 51 pairs, 24 expected groups. It has its own `answer_key.csv` and
+`expected_person_groups.csv`.
+
+To try it in the app: upload the first set, decide a few pairs (including the Lopez twins), then
+upload `run2/`. The Upload page warns that 1 past decision refers to records not in the new file,
+earlier decisions stay applied, and the new pairs show up in the queue.
+
+## `collision/`: record IDs reused for different students
+
+The same 168 students and 41 pairs as the first set, but every record ID now belongs to a different
+student, as if the importer numbered rows from `rec_000001` on every run. It's contract-valid, so
+upload checks pass; the danger is that old decisions would quietly apply to the wrong people.
+
+To try it: upload the first set and decide some pairs, then upload `collision/`. The Upload page
+should warn that the decided pairs now belong to different students. After uploading, the queue shows
+all 41 pairs as pending, the decision log marks the earlier decisions "Made on different data, not
+applied", and the export doesn't merge anyone based on them.
 
 ## `invalid/`: each file should be rejected with a clear message
 

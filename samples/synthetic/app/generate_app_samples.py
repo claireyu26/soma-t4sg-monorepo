@@ -653,6 +653,259 @@ def main():
     print(f"participants: {len(ALL_RECORDS)}  pairs: {len(PAIRS)}  "
           f"groups: {len(groups)}  ->  {OUT}")
 
+    # These run after everything above is written, each with its own random stream, so
+    # the first set's files stay byte-for-byte the same.
+    run1 = list(ALL_RECORDS)
+    make_run2()
+    make_collision(run1)
+
+
+def expected_group_rows(pairs: list[Pair]) -> list[dict]:
+    """Union-find over expected "same" pairs -> rows of (expected_group, record_id)."""
+    parent: dict[str, str] = {}
+
+    def find(x):
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for p in pairs:
+        if p.expected == "same":
+            ra, rb = find(p.a.record_id), find(p.b.record_id)
+            if ra != rb:
+                parent[max(ra, rb)] = min(ra, rb)
+    groups: dict[str, list[str]] = {}
+    for x in list(parent):
+        groups.setdefault(find(x), []).append(x)
+    return [
+        {"expected_group": f"grp_{n:03d}", "record_id": rid}
+        for n, root in enumerate(sorted(groups), start=1)
+        for rid in sorted(groups[root])
+    ]
+
+
+# --------------------------------------------------------------------------- #
+# Second set: the pipeline's next run (run2/)
+# --------------------------------------------------------------------------- #
+RUN2_POOL_FIRST = {
+    "Male": ["Aldo", "Bruno", "Cyrus", "Desmond", "Emeka", "Fabian", "Gideon", "Hugo",
+             "Idris", "Jonah", "Kenji", "Luca", "Milo", "Nikhil", "Otis", "Pablo"],
+    "Female": ["Adaeze", "Beatriz", "Celeste", "Dara", "Elif", "Freya", "Greta", "Hana",
+               "Ines", "June", "Kiara", "Lena", "Marisol", "Nadia", "Odette", "Priya"],
+}
+RUN2_POOL_LAST = [
+    "Albright", "Benoit", "Carvalho", "Dorsey", "Eklund", "Fontaine", "Galloway", "Hartmann",
+    "Igwe", "Jovanovic", "Kaplan", "Lindgren", "Molina", "Nwosu", "Oyelaran", "Petrov",
+    "Rinaldi", "Sorensen", "Tanaka", "Varga", "Wolfe", "Zielinski",
+]
+
+
+def make_run2():
+    """
+    The same pipeline run again a year later. Record IDs of existing records are
+    unchanged (as the contract should require), so decisions carry over. Compared
+    with the first set:
+      * 2 new rosters for 2026-27 add records, some of them returning students
+      * 5 records are gone (Ava Lopez, so the M12 pair disappears, plus 4 pool records)
+      * dedup was retuned: two existing pairs have new scores
+      * 11 new pairs, including a 4th record for Grace Kim (her group grows)
+    """
+    out = OUT / "run2"
+    rng2 = random.Random(SEED + 1)
+    EVENTS["SG27"] = Event("Special Games 2027", "2026-27", 2026)
+    EVENTS["UB27"] = Event("Unified Basketball 2027", "2026-27", 2026)
+
+    run1 = list(ALL_RECORDS)
+    start = len(ALL_RECORDS)
+
+    def find(first, last, event=None):
+        hits = [r for r in run1
+                if r.fields["first_name"] == first and r.fields["last_name"] == last
+                and (event is None or r.fields["event"] == event)]
+        assert len(hits) == 1, (first, last, event, len(hits))
+        return hits[0]
+
+    new_pairs: list[Pair] = []
+
+    def add(a, b, score, reasons, expected, scenario):
+        new_pairs.append(Pair(a, b, score, reasons, expected, scenario))
+
+    # Returning students (new record matches an old one).
+    p = P("Grace", "Kim", "Female", (2008, 4, 30), "CHHS")
+    add(rec(p, "SG27"), find("Grace", "Kim", "Unified Track 2024"), 9,
+        "Same first and last name, same date of birth (2008-04-30), same school (Cedar Hill High School)",
+        "same", "R2_chain_grows_to_four")
+
+    p = P("Maya", "Thompson", "Female", (2009, 5, 2), "NHS")
+    add(rec(p, "SG27", name_style="last_first"), find("Maya", "Thompson", "Unified Track 2024"), 10,
+        "Same first and last name, same date of birth (2009-05-02), same school (Northfield High School)",
+        "same", "R2_returning_student")
+
+    p = P("Ava", "Nguyen", "Female", (2011, 1, 15), "NHS")
+    add(rec(p, "UB27"), find("Ava", "Nguyen", "Special Games 2026"), 10,
+        "Same first and last name, same date of birth (2011-01-15), same school (Northfield High School)",
+        "same", "R2_returning_student")
+
+    p = P("Noah", "Patel", "Male", (2009, 1, 23), "SMHS")
+    add(rec(p, "SG27", last="Patle"), find("Noah", "Patel", "Unified Track 2024"), 9,
+        "Same first name, last names 1 letter swap apart (Patel / Patle), same date of birth (2009-01-23), same school",
+        "same", "R2_returning_student_typo")
+
+    p = P("Sofia", "Martinez", "Female", (2010, 2, 27), "RRHS", role="Unified Partner")
+    add(rec(p, "UB27"), find("Sofia", "Martinez", "Special Games 2026"), 10,
+        "Same first and last name, same date of birth (2010-02-27), same school, both Unified Partner",
+        "same", "R2_returning_student")
+
+    p = P("Hannah", "Wright", "Female", (2008, 12, 1), "CHHS")
+    add(rec(p, "SG27"), find("Hannah", "Wright", "Special Games 2025"), 6,
+        "Same first and last name, same school, date of birth missing on the older record",
+        "same", "R2_dob_now_known")
+
+    p = P("Tyler", "Grant", "Male", (2009, 10, 1), "NHS")
+    add(rec(p, "SG27", school="RRHS"), find("Tyler", "Grant", "Special Games 2025"), 6,
+        "Same first and last name, same date of birth (2009-10-01), different counties (Norfolk / Worcester)",
+        "same", "R2_moved_schools")
+
+    p = P("Michael", "Smith", "Male", (2010, 10, 10), "NHS")
+    add(rec(p, "SG27"), find("Michael", "Smith", "Special Games 2025"), 4,
+        "Same first and last name, dates of birth 2 years apart (2008-05-05 / 2010-10-10), different counties",
+        "different", "R2_common_name_third")
+
+    p = P("Ella", "Fishman", "Female", (2010, 3, 1), "LHS")
+    add(rec(p, "UB27"), find("Ella", "Fisher"), 5,
+        "Same first name, same date of birth (2010-03-01), last names similar (Fisher / Fishman), different counties (Norfolk / Middlesex)",
+        "different", "R2_lookalike_same_dob")
+
+    # New students who are duplicated within the new rosters.
+    p = P("Leila", "Haddad", "Female", (2010, 7, 19), "LHS")
+    add(rec(p, "SG27"), rec(p, "UB27", school_mode="from_file"), 9,
+        "Same first and last name, same date of birth (2010-07-19), same school (filled from the file on one record)",
+        "same", "R2_new_duplicate")
+
+    a = P("Kofi", "Mensah", "Male", (2011, 3, 9), "LHS")
+    b = P("Kwame", "Mensah", "Male", (2011, 3, 9), "LHS")
+    add(rec(a, "UB27"), rec(b, "UB27"), 6,
+        "Same last name, same date of birth (2011-03-09), same school, same roster, different first names (Kofi / Kwame)",
+        "different", "R2_new_twins")
+
+    # New singletons.
+    used = set()
+    schools = list(SCHOOLS)
+    for _ in range(20):
+        gender = rng2.choice(["Male", "Female"])
+        while True:
+            first, last = rng2.choice(RUN2_POOL_FIRST[gender]), rng2.choice(RUN2_POOL_LAST)
+            if (first, last) not in used:
+                used.add((first, last))
+                break
+        s = SCHOOLS[rng2.choice(schools)]
+        event_key = rng2.choice(["SG27", "UB27"])
+        lo, hi = GRADE_RANGE[s.level]
+        grade = rng2.randint(lo, min(hi, 12))
+        by = EVENTS[event_key].fall - 5 - grade
+        sid = str(rng2.randint(170000, 179999)) if s.gives_student_ids else ""
+        person = Person(first, last, gender, date(by, rng2.randint(1, 12), rng2.randint(1, 28)),
+                        s.raw, rng2.choices(["Athlete", "Unified Partner"], [82, 18])[0], sid)
+        rec(person, event_key, name_style=rng2.choice(["first_last", "last_first", "upper"]))
+
+    new_records = ALL_RECORDS[start:]
+    rng2.shuffle(new_records)
+    row_counter: dict[str, int] = {}
+    for i, r in enumerate(new_records, start=len(run1) + 1):
+        r.record_id = f"rec_{i:06d}"
+        r.fields["record_id"] = r.record_id
+        f = r.fields["source_file"]
+        row_counter[f] = row_counter.get(f, 1) + 1
+        r.fields["source_row"] = str(row_counter[f])
+
+    # Records missing from this run.
+    paired = {r.record_id for p in PAIRS for r in (p.a, p.b)}
+    pool_ids = sorted(r.record_id for r in run1 if r.record_id not in paired)
+    removed = {find("Ava", "Lopez").record_id, *rng2.sample(pool_ids, 4)}
+
+    rescored = {"M1_nickname": 9, "M16_same_name_dob_far_apart": 4}
+    pairs: list[Pair] = []
+    for p in PAIRS:
+        if p.a.record_id in removed or p.b.record_id in removed:
+            continue
+        pairs.append(Pair(p.a, p.b, rescored.get(p.scenario, p.score), p.reasons, p.expected, p.scenario))
+    pairs += new_pairs
+
+    records = sorted((r for r in run1 + new_records if r.record_id not in removed),
+                     key=lambda r: r.record_id)
+    write_csv(out / "participants_clean.csv", PARTICIPANT_COLUMNS, [r.fields for r in records])
+
+    shuffled = pairs[:]
+    rng2.shuffle(shuffled)
+    write_csv(out / "match_candidates.csv", MATCH_COLUMNS, [
+        {"record_a": a, "record_b": b, "score": p.score, "reasons": p.reasons}
+        for p in shuffled for a, b in [ordered(p)]])
+    write_csv(out / "answer_key.csv",
+              ["record_a", "record_b", "score", "expected_decision", "scenario"], [
+                  {"record_a": a, "record_b": b, "score": p.score,
+                   "expected_decision": p.expected, "scenario": p.scenario}
+                  for p in shuffled for a, b in [ordered(p)]])
+    group_rows = expected_group_rows(pairs)
+    write_csv(out / "expected_person_groups.csv", ["expected_group", "record_id"], group_rows)
+    write_csv(out / "removed_records.csv", ["record_id"],
+              [{"record_id": rid} for rid in sorted(removed)])
+
+    print(f"run2 participants: {len(records)}  pairs: {len(pairs)}  "
+          f"groups: {len({g['expected_group'] for g in group_rows})}  removed: {len(removed)}  ->  {out}")
+
+
+# --------------------------------------------------------------------------- #
+# Third set: record IDs reused for different students (collision/)
+# --------------------------------------------------------------------------- #
+def make_collision(run1: list[Record]):
+    """
+    The same 168 students and 41 pairs as the first set, but every record ID now belongs
+    to a different student, as if the importer numbered rows from rec_000001 on every
+    run. Old decisions (e.g. decisions_example.csv) point at IDs that exist here but
+    mean other people, so the app must ignore them.
+    """
+    out = OUT / "collision"
+    rng3 = random.Random(SEED + 2)
+
+    ids = [r.record_id for r in run1]
+    shuffled = ids[:]
+    # Shuffle until no record keeps its own ID, so every old decision is about different people.
+    while any(a == b for a, b in zip(ids, shuffled)):
+        rng3.shuffle(shuffled)
+    new_id = dict(zip(ids, shuffled))
+
+    moved: dict[str, Record] = {}
+    for r in run1:
+        fields = dict(r.fields)
+        fields["record_id"] = new_id[r.record_id]
+        moved[r.record_id] = Record(fields, new_id[r.record_id])
+
+    pairs = [Pair(moved[p.a.record_id], moved[p.b.record_id], p.score, p.reasons, p.expected, p.scenario)
+             for p in PAIRS]
+
+    # Make sure no remapped pair lands exactly on an old pair (that would be a second,
+    # separate problem and would make the test ambiguous).
+    old_pairs = {ordered(p) for p in PAIRS}
+    assert not any(ordered(p) in old_pairs for p in pairs), "remapped pair collides with an old pair"
+
+    records = sorted(moved.values(), key=lambda r: r.record_id)
+    write_csv(out / "participants_clean.csv", PARTICIPANT_COLUMNS, [r.fields for r in records])
+    order = pairs[:]
+    rng3.shuffle(order)
+    write_csv(out / "match_candidates.csv", MATCH_COLUMNS, [
+        {"record_a": a, "record_b": b, "score": p.score, "reasons": p.reasons}
+        for p in order for a, b in [ordered(p)]])
+    write_csv(out / "answer_key.csv",
+              ["record_a", "record_b", "score", "expected_decision", "scenario"], [
+                  {"record_a": a, "record_b": b, "score": p.score,
+                   "expected_decision": p.expected, "scenario": p.scenario}
+                  for p in order for a, b in [ordered(p)]])
+    write_csv(out / "expected_person_groups.csv", ["expected_group", "record_id"], expected_group_rows(pairs))
+
+    print(f"collision participants: {len(records)}  pairs: {len(pairs)}  ->  {out}")
+
 
 def write_invalid(participants: list[dict], matches: list[dict]):
     inv = OUT / "invalid"

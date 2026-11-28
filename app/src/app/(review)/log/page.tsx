@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requireReviewer } from "@/lib/auth";
 import { loadReviewData } from "@/lib/data";
-import { annotateLog, pairId, type AnnotatedEvent, type LogStatus } from "@/lib/decisions";
+import { annotateLog, appliesTo, pairId, type AnnotatedEvent, type DecisionEvent, type LogStatus } from "@/lib/decisions";
 import { DECISIONS, type Decision } from "@/lib/contract";
 import { SCORE_FILTERS, type QueueRecord, type ScoreFilter } from "@/lib/queue";
 import { createClient } from "@/lib/supabase/server";
@@ -37,11 +37,15 @@ export default async function LogPage(props: PageProps<"/log">) {
 
   const supabase = await createClient();
   const data = await loadReviewData(supabase);
-  const log = annotateLog(data.events);
+  // Decisions made about different students who had these record IDs before are
+  // labelled "stale" and take no part in the replay.
+  const applies = (e: DecisionEvent) => appliesTo(e, data.fingerprints);
+  const log = annotateLog(data.events, applies);
 
   const scores = new Map(data.candidates.map((c) => [pairId(c.record_a, c.record_b), c.score]));
   const eventCounts = new Map<string, number>();
   for (const e of data.events) {
+    if (!applies(e)) continue; // undo checks count only decisions that apply (same as the server)
     const id = pairId(e.record_a, e.record_b);
     eventCounts.set(id, (eventCounts.get(id) ?? 0) + 1);
   }
@@ -51,16 +55,20 @@ export default async function LogPage(props: PageProps<"/log">) {
     const r = data.records.get(id);
     return r ? `${r.first_name} ${r.last_name}` : null;
   };
+  // Score when the decision was made; older rows fall back to the current score.
+  const scoreOf = (e: AnnotatedEvent) => e.score ?? scores.get(pairId(e.record_a, e.record_b));
   const matchesSearch = (e: AnnotatedEvent) => {
     if (!q) return true;
-    const hay = [e.record_a, e.record_b, name(e.record_a), name(e.record_b)].join(" ").toLowerCase();
+    // Stale rows are about other students, so don't match them by today's names.
+    const names = e.status === "stale" ? [] : [name(e.record_a), name(e.record_b)];
+    const hay = [e.record_a, e.record_b, ...names].join(" ").toLowerCase();
     return hay.includes(q);
   };
   const matchesScore = (e: AnnotatedEvent) => {
     if (!score) return true;
-    const s = scores.get(pairId(e.record_a, e.record_b));
+    const s = scoreOf(e);
     const { min, max } = SCORE_FILTERS[score];
-    return s !== undefined && s >= min && s <= max; // pairs not in the current data have no score
+    return s != null && s >= min && s <= max;
   };
 
   const rows: Row[] = log
@@ -95,7 +103,7 @@ export default async function LogPage(props: PageProps<"/log">) {
         <div>
           <h1 className="text-2xl font-semibold">Decision log</h1>
           <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-            Every decision ever made, newest first. Nothing here is edited or deleted; an undo is a new row.
+            Every decision in descending order by timestamp (most recent first), including each undo and undone decision.
           </p>
         </div>
         <a
@@ -161,6 +169,14 @@ export default async function LogPage(props: PageProps<"/log">) {
         )}
       </form>
 
+      {data.staleCount > 0 && (
+        <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
+          {data.staleCount} log entr{data.staleCount === 1 ? "y was" : "ies were"} made about different students who
+          had the same record IDs in an earlier upload (the name or date of birth has changed). They&apos;re kept here
+          but not applied to the queue or the export.
+        </p>
+      )}
+
       {rows.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm text-neutral-600 dark:text-neutral-400">
@@ -200,9 +216,14 @@ export default async function LogPage(props: PageProps<"/log">) {
                       <DecisionBadge decision={e.decision} />
                     </td>
                     <td className="px-3 py-2">
-                      <PairCell a={data.records.get(e.record_a)} b={data.records.get(e.record_b)} ids={[e.record_a, e.record_b]} />
+                      <PairCell
+                        a={data.records.get(e.record_a)}
+                        b={data.records.get(e.record_b)}
+                        ids={[e.record_a, e.record_b]}
+                        stale={e.status === "stale"}
+                      />
                     </td>
-                    <td className="px-3 py-2 tabular-nums">{scores.get(id) ?? "—"}</td>
+                    <td className="px-3 py-2 tabular-nums">{scoreOf(e) ?? "—"}</td>
                     <td className="px-3 py-2">
                       <StatusText event={e} undone={e.undoes !== undefined ? log[e.undoes] : undefined} />
                     </td>
@@ -242,7 +263,25 @@ function DecisionBadge({ decision }: { decision: AnnotatedEvent["decision"] }) {
   return <span className={`rounded-md px-2 py-0.5 text-xs font-medium whitespace-nowrap ${styles[decision]}`}>{label[decision]}</span>;
 }
 
-function PairCell({ a, b, ids }: { a?: QueueRecord; b?: QueueRecord; ids: [string, string] }) {
+function PairCell({
+  a,
+  b,
+  ids,
+  stale,
+}: {
+  a?: QueueRecord;
+  b?: QueueRecord;
+  ids: [string, string];
+  stale: boolean;
+}) {
+  // A stale decision was about whoever had these IDs before, so today's names would be wrong.
+  if (stale) {
+    return (
+      <div className="font-mono text-xs text-neutral-500">
+        {ids[0]} · {ids[1]}
+      </div>
+    );
+  }
   const label = (r: QueueRecord | undefined, id: string) =>
     r ? `${r.first_name} ${r.last_name}` : <span className="text-neutral-500">{id} (not in current data)</span>;
   return (
@@ -263,6 +302,7 @@ const STATUS_TEXT: Record<LogStatus, string> = {
   undone: "Undone",
   undo: "",
   "noop-undo": "Nothing to undo",
+  stale: "Made on different data, not applied",
 };
 
 function StatusText({ event, undone }: { event: AnnotatedEvent; undone?: AnnotatedEvent }) {
@@ -274,5 +314,15 @@ function StatusText({ event, undone }: { event: AnnotatedEvent; undone?: Annotat
     );
   }
   const tone = event.status === "active" ? "font-medium" : "text-neutral-600 dark:text-neutral-400";
+  if (event.status === "stale") {
+    return (
+      <span
+        className={tone}
+        title="These record IDs now belong to different students (name or date of birth changed), so this decision is ignored."
+      >
+        {STATUS_TEXT.stale}
+      </span>
+    );
+  }
   return <span className={tone}>{STATUS_TEXT[event.status]}</span>;
 }

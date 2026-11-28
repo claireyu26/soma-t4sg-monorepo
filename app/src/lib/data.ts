@@ -1,43 +1,72 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchAll } from "./db";
-import { replayDecisions, type DecisionEvent } from "./decisions";
+import { appliesTo, fingerprint, replayDecisions, type DecisionEvent } from "./decisions";
 import type { QueueRecord } from "./queue";
 import type { CandidateRow, ParticipantRow } from "./validate";
 
-// One literal string (not concatenated) so supabase-js can type the result.
+// Literal strings (not concatenated) so supabase-js can type the results.
 const RECORD_COLUMNS =
-  "record_id, first_name, last_name, full_name_raw, dob, dob_is_estimated, dob_raw, grade, gender, role, school_name, school_raw, county, student_id, event, school_year, source_file, source_row, cleaning_flags";
+  "record_id, first_name, last_name, full_name_raw, name_key, dob, dob_is_estimated, dob_raw, grade, gender, role, school_name, school_raw, county, student_id, event, school_year, source_file, source_row, cleaning_flags";
+const EXPORT_SELECT =
+  "record_id, first_name, last_name, full_name_raw, name_key, dob, dob_is_estimated, dob_raw, grade, gender, role, school_name, school_raw, county, student_id, event, school_year, source_file, source_row, cleaning_flags, person_id";
+const DECISION_SELECT =
+  "id, record_a, record_b, decision, reviewed_by, reviewed_at, fingerprint_a, fingerprint_b, score";
 
-/** Everything the queue needs, read as the signed-in user (row level security applies). */
+function loadCandidates(supabase: SupabaseClient) {
+  return fetchAll<CandidateRow>((from, to) =>
+    supabase
+      .from("match_candidates")
+      .select("record_a, record_b, score, reasons")
+      .order("record_a")
+      .order("record_b")
+      .range(from, to),
+  );
+}
+
+/** record_id -> fingerprint of the student currently behind it. */
+function fingerprintsOf(rows: { record_id: string; name_key: string; dob: string | null }[]) {
+  return new Map(rows.map((r) => [r.record_id, fingerprint(r.name_key, r.dob)]));
+}
+
+/**
+ * Decisions that still apply to the current data, plus how many don't (record IDs that
+ * now belong to different students). Everything except the log page uses only these.
+ */
+function applicableDecisions(events: DecisionEvent[], fingerprints: Map<string, string>) {
+  const applicable = events.filter((e) => appliesTo(e, fingerprints));
+  return { applicable, staleCount: events.length - applicable.length };
+}
+
+/** Everything the queue, overview and log need, read as the signed-in user (RLS applies). */
 export async function loadReviewData(supabase: SupabaseClient) {
-  const [candidates, events, records] = await Promise.all([
-    fetchAll<CandidateRow>((from, to) =>
-      supabase
-        .from("match_candidates")
-        .select("record_a, record_b, score, reasons")
-        .order("record_a")
-        .order("record_b")
-        .range(from, to),
-    ),
+  const [candidates, events, rows] = await Promise.all([
+    loadCandidates(supabase),
     loadDecisionEvents(supabase),
-    fetchAll<QueueRecord>((from, to) =>
+    fetchAll<QueueRecord & { name_key: string }>((from, to) =>
       supabase.from("participants").select(RECORD_COLUMNS).order("record_id").range(from, to),
     ),
   ]);
 
+  const fingerprints = fingerprintsOf(rows);
+  const { applicable, staleCount } = applicableDecisions(events, fingerprints);
+  // name_key is only for matching; keep it out of what pages render or send to the browser.
+  const records = new Map<string, QueueRecord>(
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- dropping name_key on purpose
+    rows.map(({ name_key, ...r }) => [r.record_id, r]),
+  );
+
   return {
     candidates,
-    records: new Map(records.map((r) => [r.record_id, r])),
+    records,
+    /** The full log, including decisions that no longer apply. */
     events,
-    active: replayDecisions(events),
+    fingerprints,
+    staleCount,
+    active: replayDecisions(applicable),
     decisionCount: events.length,
   };
 }
-
-// Every contract column, for the export. Single literal string so supabase-js can type it.
-const EXPORT_SELECT =
-  "record_id, first_name, last_name, full_name_raw, name_key, dob, dob_is_estimated, dob_raw, grade, gender, role, school_name, school_raw, county, student_id, event, school_year, source_file, source_row, cleaning_flags, person_id";
 
 /** Everything the export needs: all participant columns, candidates and decisions. */
 export async function loadExportData(supabase: SupabaseClient) {
@@ -45,38 +74,31 @@ export async function loadExportData(supabase: SupabaseClient) {
     fetchAll<ParticipantRow>((from, to) =>
       supabase.from("participants").select(EXPORT_SELECT).order("record_id").range(from, to),
     ),
-    fetchAll<CandidateRow>((from, to) =>
-      supabase
-        .from("match_candidates")
-        .select("record_a, record_b, score, reasons")
-        .order("record_a")
-        .order("record_b")
-        .range(from, to),
-    ),
+    loadCandidates(supabase),
     loadDecisionEvents(supabase),
   ]);
-  return { participants, candidates, active: replayDecisions(events) };
+  const { applicable, staleCount } = applicableDecisions(events, fingerprintsOf(participants));
+  return { participants, candidates, staleCount, active: replayDecisions(applicable) };
 }
 
 /** The whole decision log, oldest first. */
 export function loadDecisionEvents(supabase: SupabaseClient) {
   return fetchAll<DecisionEvent>((from, to) =>
-    supabase
-      .from("decisions")
-      .select("id, record_a, record_b, decision, reviewed_by, reviewed_at")
-      .order("id")
-      .range(from, to),
+    supabase.from("decisions").select(DECISION_SELECT).order("id").range(from, to),
   );
 }
 
-/** Decision history for one pair (record_a < record_b), oldest first. */
+/**
+ * Decision history for one pair (record_a < record_b), oldest first, keeping only
+ * decisions that apply to the students currently behind those record IDs.
+ */
 export async function loadPairEvents(supabase: SupabaseClient, a: string, b: string) {
-  const { data, error } = await supabase
-    .from("decisions")
-    .select("record_a, record_b, decision, reviewed_by, reviewed_at")
-    .eq("record_a", a)
-    .eq("record_b", b)
-    .order("id");
-  if (error) throw new Error(`Could not read decisions: ${error.message}`);
-  return (data ?? []) as DecisionEvent[];
+  const [events, people] = await Promise.all([
+    supabase.from("decisions").select(DECISION_SELECT).eq("record_a", a).eq("record_b", b).order("id"),
+    supabase.from("participants").select("record_id, name_key, dob").in("record_id", [a, b]),
+  ]);
+  if (events.error) throw new Error(`Could not read decisions: ${events.error.message}`);
+  if (people.error) throw new Error(`Could not read participants: ${people.error.message}`);
+  const fingerprints = fingerprintsOf(people.data ?? []);
+  return ((events.data ?? []) as DecisionEvent[]).filter((e) => appliesTo(e, fingerprints));
 }

@@ -8,7 +8,7 @@ const PREVIEW_LIMIT = 100;
 export default async function ExportPage() {
   await requireReviewer();
   const supabase = await createClient();
-  const { participants, groups, conflicts, summary, pendingPairs } = await computeExport(supabase);
+  const { participants, groups, conflicts, summary, pendingPairs, staleCount } = await computeExport(supabase);
 
   if (participants.length === 0) {
     return (
@@ -37,7 +37,7 @@ export default async function ExportPage() {
           <h1 className="text-2xl font-semibold">Export</h1>
           <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
             Every record with a <code>person_id</code>. Records linked by &ldquo;Same person&rdquo; decisions share
-            one, including through chains (A=B and B=C). Everyone else gets their own.
+            one, including through chains (A=B and B=C). Everyone else gets their own <code>person_id</code>.
           </p>
         </div>
         <div className="flex gap-3">
@@ -67,6 +67,14 @@ export default async function ExportPage() {
         <p className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
           {pendingPairs} pair{pendingPairs === 1 ? " is" : "s are"} still pending review. The export only reflects
           decisions made so far. <Link href="/queue?score=1-10" className="underline">Go to the queue</Link>
+        </p>
+      )}
+
+      {staleCount > 0 && (
+        <p className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
+          {staleCount} log entr{staleCount === 1 ? "y is" : "ies are"} about different students who had the same record IDs
+          in an earlier upload, so {staleCount === 1 ? "it isn't" : "they aren't"} used here.{" "}
+          <Link href="/log" className="underline">See the decision log</Link>
         </p>
       )}
 

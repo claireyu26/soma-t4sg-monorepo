@@ -6,13 +6,14 @@ import { buildExportRows, findConflicts, groupPeople, summarizeExport } from "./
 
 /** Loads the current data and computes person_ids, conflicts and counts. */
 export async function computeExport(supabase: SupabaseClient) {
-  const { participants, candidates, active } = await loadExportData(supabase);
+  const { participants, candidates, active, staleCount } = await loadExportData(supabase);
   const groups = groupPeople(
     participants.map((p) => p.record_id),
     active,
   );
   return {
     participants,
+    staleCount,
     rows: buildExportRows(participants, groups.personOf),
     groups,
     conflicts: findConflicts(active, groups.personOf),

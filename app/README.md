@@ -172,6 +172,28 @@ The Export page downloads `final_export.xlsx` (or `.csv`): every participant row
 - **Column order:** contract order for now. Change `EXPORT_COLUMNS` in `src/lib/export.ts` once Mia
   confirms the master workbook layout.
 
+## When record IDs get reused
+
+Decisions are tied to record IDs. If a later upload gives an old ID to a different student, the old
+decision must not carry over to them. So every decision also stores a fingerprint of both records
+(`name_key` + date of birth), filled in by the database when the decision is saved, along with the
+pair's score at that moment.
+
+A decision only counts while both fingerprints still match the records in the current data. If they
+don't:
+- the Upload page warns before saving ("N pairs with past decisions now belong to different students"),
+- the queue shows those pairs as pending again, and the export doesn't use those decisions to link
+  records,
+- the decision log keeps them, marked "Made on different data, not applied", without names (today's
+  names would be the wrong people).
+
+This also means that if the cleaning step corrects a student's name or date of birth, decisions about
+that record need reviewing again. Decisions made before fingerprints existed (and decisions about
+records that aren't in the current data) can't be checked, so they're applied as before.
+
+`decisions.csv` has the contract's five columns plus `score` at the end (the score when the decision
+was made).
+
 **Record IDs must stay the same across re-runs of the pipeline.** Decisions are tied to `record_id`.
 If a new upload doesn't contain records that past decisions refer to, the page warns before you upload.
 

@@ -12,7 +12,52 @@ export type DecisionEvent = {
   decision: Decision;
   reviewed_by?: string;
   reviewed_at?: string;
+  /** Fingerprints of the two records when the decision was made (null for old rows). */
+  fingerprint_a?: string | null;
+  fingerprint_b?: string | null;
+  /** The pair's score when the decision was made. */
+  score?: number | null;
 };
+
+/**
+ * Identifies the student behind a record ID: name_key + date of birth.
+ * Must match public.record_fingerprint() in supabase/migrations/0003_decision_fingerprints.sql.
+ */
+export function fingerprint(nameKey: string, dob: string | null | undefined): string {
+  return `${nameKey}|${dob ?? ""}`;
+}
+
+/**
+ * True if a decision still applies to the current data: each record either has the
+ * same fingerprint as when the decision was made, or can't be checked (the record
+ * isn't in the current data, or the decision predates fingerprints).
+ * False means the record ID now belongs to a different student.
+ */
+export function appliesTo(e: DecisionEvent, current: Map<string, string>): boolean {
+  const matches = (stored: string | null | undefined, id: string) => {
+    const now = current.get(id);
+    return !stored || now === undefined || stored === now;
+  };
+  return matches(e.fingerprint_a, e.record_a) && matches(e.fingerprint_b, e.record_b);
+}
+
+export type PastDecision = { record_a: string; record_b: string; fingerprint_a?: string | null; fingerprint_b?: string | null };
+
+/**
+ * How past decisions relate to a new upload (shown on the Upload page):
+ * - orphaned: pairs whose records aren't all in the new file
+ * - changed:  pairs whose record IDs are in the new file but belong to different students
+ */
+export function compareDecisionsToData(past: PastDecision[], current: Map<string, string>) {
+  const orphaned = new Set<string>();
+  const changed = new Set<string>();
+  for (const d of past) {
+    const id = pairId(d.record_a, d.record_b);
+    if (!current.has(d.record_a) || !current.has(d.record_b)) orphaned.add(id);
+    else if (!appliesTo(d as DecisionEvent, current)) changed.add(id);
+  }
+  return { orphaned: orphaned.size, changed: changed.size };
+}
 
 export type ActiveDecision = {
   state: "same" | "different";
@@ -56,19 +101,30 @@ export function replayDecisions(events: DecisionEvent[]): Map<string, ActiveDeci
  * - undone:    a later "undo" reversed it
  * - undo:      an undo row that reversed `undoes` (index into the same array)
  * - noop-undo: an undo with nothing left to reverse
+ * - stale:     made about different students who had these record IDs before; ignored
  */
-export type LogStatus = "active" | "replaced" | "undone" | "undo" | "noop-undo";
+export type LogStatus = "active" | "replaced" | "undone" | "undo" | "noop-undo" | "stale";
 
 export type AnnotatedEvent = DecisionEvent & { status: LogStatus; undoes?: number };
 
-/** Same replay as replayDecisions(), but labels every row. Input oldest first. */
-export function annotateLog(events: DecisionEvent[]): AnnotatedEvent[] {
+/**
+ * Same replay as replayDecisions(), but labels every row. Input oldest first.
+ * Rows for which `applies` returns false are labelled "stale" and skipped in the replay.
+ */
+export function annotateLog(
+  events: DecisionEvent[],
+  applies: (e: DecisionEvent) => boolean = () => true,
+): AnnotatedEvent[] {
   const out: AnnotatedEvent[] = events.map((e) => ({
     ...e,
     status: e.decision === "undo" ? "undo" : "active",
   }));
   const stacks = new Map<string, number[]>();
   events.forEach((e, i) => {
+    if (!applies(e)) {
+      out[i].status = "stale";
+      return;
+    }
     const id = pairId(e.record_a, e.record_b);
     const stack = stacks.get(id) ?? [];
     stacks.set(id, stack);

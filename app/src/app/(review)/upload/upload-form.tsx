@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useMemo, useRef, useState, useTransition } from "react";
 import { MAX_UPLOAD_BYTES } from "@/lib/contract";
+import { compareDecisionsToData, fingerprint, type PastDecision } from "@/lib/decisions";
 import { checkDataset, type DatasetCheck, type Issue } from "@/lib/validate";
 import { uploadDataset, type UploadResult } from "./actions";
 
@@ -10,7 +11,7 @@ const MAX_ISSUES_SHOWN = 50;
 
 type Files = { participants?: File; candidates?: File };
 
-export function UploadForm({ decidedPairs }: { decidedPairs: [string, string][] }) {
+export function UploadForm({ pastDecisions }: { pastDecisions: PastDecision[] }) {
   const formRef = useRef<HTMLFormElement>(null);
   const [files, setFiles] = useState<Files>({});
   const [check, setCheck] = useState<DatasetCheck | null>(null);
@@ -18,12 +19,13 @@ export function UploadForm({ decidedPairs }: { decidedPairs: [string, string][] 
   const [result, setResult] = useState<UploadResult | null>(null);
   const [saving, startSaving] = useTransition();
 
-  // Past decisions that point at records missing from the new participants file.
-  const orphanedDecisions = useMemo(() => {
-    if (!check) return 0;
-    const ids = new Set(check.participants.map((p) => p.record_id));
-    return decidedPairs.filter(([a, b]) => !ids.has(a) || !ids.has(b)).length;
-  }, [check, decidedPairs]);
+  // How past decisions relate to the new file: records missing, or IDs now used for
+  // different students (those decisions will be ignored).
+  const decisionImpact = useMemo(() => {
+    if (!check) return { orphaned: 0, changed: 0 };
+    const current = new Map(check.participants.map((p) => [p.record_id, fingerprint(p.name_key, p.dob)]));
+    return compareDecisionsToData(pastDecisions, current);
+  }, [check, pastDecisions]);
 
   function pick(kind: keyof Files, file: File | undefined) {
     setFiles((f) => ({ ...f, [kind]: file }));
@@ -107,7 +109,7 @@ export function UploadForm({ decidedPairs }: { decidedPairs: [string, string][] 
       </div>
 
       {result && <ResultBanner result={result} />}
-      {check && <CheckReport check={check} orphanedDecisions={orphanedDecisions} />}
+      {check && <CheckReport check={check} impact={decisionImpact} />}
     </div>
   );
 }
@@ -154,7 +156,13 @@ function ResultBanner({ result }: { result: UploadResult }) {
   );
 }
 
-function CheckReport({ check, orphanedDecisions }: { check: DatasetCheck; orphanedDecisions: number }) {
+function CheckReport({
+  check,
+  impact,
+}: {
+  check: DatasetCheck;
+  impact: { orphaned: number; changed: number };
+}) {
   const errors = check.issues.filter((i) => i.level === "error");
   const warnings = check.issues.filter((i) => i.level === "warning");
   const s = check.summary;
@@ -178,11 +186,25 @@ function CheckReport({ check, orphanedDecisions }: { check: DatasetCheck; orphan
         </p>
       )}
 
-      {(warnings.length > 0 || ignored.length > 0 || orphanedDecisions > 0) && (
+      {impact.changed > 0 && (
+        <div role="alert" className="flex flex-col gap-2 rounded-lg border border-red-300 bg-red-50 p-4 text-sm text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-100">
+          <p className="font-medium">
+            {impact.changed} pair{impact.changed === 1 ? "" : "s"} with past decisions now belong to different students.
+          </p>
+          <p>
+            This file reuses record IDs from an earlier upload for students with a different name or date of
+            birth. Those decisions will be kept in the log but won&apos;t be applied, so the pairs will need reviewing
+            again. If this is unexpected, check with the team that runs the cleaning step: record IDs should never be
+            reused for a different student.
+          </p>
+        </div>
+      )}
+
+      {(warnings.length > 0 || ignored.length > 0 || impact.orphaned > 0) && (
         <div className="flex flex-col gap-2 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
-          {orphanedDecisions > 0 && (
+          {impact.orphaned > 0 && (
             <p>
-              {orphanedDecisions} pair{orphanedDecisions === 1 ? "" : "s"} with past decisions refer to
+              {impact.orphaned} pair{impact.orphaned === 1 ? "" : "s"} with past decisions refer to
               records that aren&apos;t in this file. Those decisions are kept but won&apos;t apply to this data.
               Check that record IDs haven&apos;t changed since the last upload.
             </p>

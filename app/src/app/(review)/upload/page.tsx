@@ -1,5 +1,6 @@
 import { requireReviewer } from "@/lib/auth";
 import { fetchAll } from "@/lib/db";
+import type { PastDecision } from "@/lib/decisions";
 import { createClient } from "@/lib/supabase/server";
 import { UploadForm } from "./upload-form";
 
@@ -14,17 +15,25 @@ export default async function UploadPage() {
       .order("id", { ascending: false })
       .limit(1)
       .maybeSingle(),
-    fetchAll<{ record_a: string; record_b: string }>((from, to) =>
-      supabase.from("decisions").select("record_a, record_b").order("id").range(from, to),
+    fetchAll<PastDecision>((from, to) =>
+      supabase
+        .from("decisions")
+        .select("record_a, record_b, fingerprint_a, fingerprint_b")
+        .order("id")
+        .range(from, to),
     ),
   ]);
   if (latest.error) throw new Error(`Could not read uploads: ${latest.error.message}`);
 
-  // Unique pairs that have at least one decision, so the form can warn when a new
-  // upload no longer contains records those decisions refer to.
-  const decidedPairs = [...new Set(decided.map((d) => `${d.record_a}\u0000${d.record_b}`))].map(
-    (k) => k.split("\u0000") as [string, string],
-  );
+  // Unique (pair, fingerprints) combinations, so the form can warn when a new upload no
+  // longer contains those records, or gives their IDs to different students.
+  const seen = new Set<string>();
+  const pastDecisions = decided.filter((d) => {
+    const k = [d.record_a, d.record_b, d.fingerprint_a ?? "", d.fingerprint_b ?? ""].join("\u0000");
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
 
   const current = latest.data;
 
@@ -33,8 +42,7 @@ export default async function UploadPage() {
       <div>
         <h1 className="text-2xl font-semibold">Upload</h1>
         <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-          Upload <code>participants_clean.csv</code> and <code>match_candidates.csv</code> together. They
-          replace the current records and pairs. Past decisions are always kept.
+          Upload <code>participants_clean.csv</code> and <code>match_candidates.csv</code> together, replacing the current records and pairs. Past decisions are always kept.
         </p>
       </div>
 
@@ -51,7 +59,7 @@ export default async function UploadPage() {
         )}
       </section>
 
-      <UploadForm decidedPairs={decidedPairs} />
+      <UploadForm pastDecisions={pastDecisions} />
     </div>
   );
 }
