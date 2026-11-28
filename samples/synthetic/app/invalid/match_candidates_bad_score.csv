@@ -1,0 +1,5 @@
+record_a,record_b,score,reasons
+rec_000001,rec_000002,11,Score above 10
+rec_000001,rec_000003,7.5,Score not a whole number
+rec_000001,rec_000004,0,Score below 1
+rec_000001,rec_000005,,Score missing
