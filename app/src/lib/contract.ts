@@ -18,6 +18,12 @@ export const GENDERS = ["Male", "Female", "Other", "Unknown"] as const;
 export const ROLES = ["Athlete", "Unified Partner", "Unknown"] as const;
 export const DECISIONS = ["same", "different", "undo"] as const;
 
+/** Flags named in the Guidelines cleaning rules. Others are allowed but get a warning. */
+export const KNOWN_FLAGS = [
+  "name_reordered", "name_split_guess", "school_from_file", "school_missing",
+  "school_unmapped", "dob_implausible", "grade_12plus", "role_ambiguous",
+] as const;
+
 export type Gender = (typeof GENDERS)[number];
 export type Role = (typeof ROLES)[number];
 export type Decision = (typeof DECISIONS)[number];
@@ -43,6 +49,9 @@ export type DecisionRow = {
 export function pairKey(a: string, b: string): [string, string] {
   return a < b ? [a, b] : [b, a];
 }
+
+/** Upload size cap for both files together. Keep below serverActions.bodySizeLimit in next.config.ts. */
+export const MAX_UPLOAD_BYTES = 9 * 1024 * 1024;
 
 /** Score bands from Guidelines: 9-10 likely same, 5-8 review, 1-4 hidden by default. */
 export const SCORE_BANDS = {

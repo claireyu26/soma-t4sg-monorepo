@@ -1,24 +1,68 @@
-# Review app (SWE 3)
+# Special Olympics MA School Data Reviewer
 
-A web app where SOMA staff (Kevin, Mia and approved team members) sign in, review likely duplicate
-student records, and download a clean export with one `person_id` per real student.
+This is the last step of the SOMA Schools Data pipeline. The cleaning step (`ingest/`) and the dedup
+step (`dedup/`) produce two CSVs. Kevin and Mia upload them here, go through the possible duplicate
+students pair by pair, and download a spreadsheet for Tableau where each real student has one
+`person_id`.
 
-Stack: **Next.js 16** (App Router, TypeScript, Tailwind) + **Supabase** (Postgres + login).
+```
+participants_clean.csv ─┐
+                        ├─► Upload ─► Review ─► Export ─► final_export.xlsx ─► Tableau
+match_candidates.csv ───┘
+```
 
-> Use **synthetic data only** (`samples/synthetic/app/`) until SOMA approves where real data may be
-> stored. The Supabase free tier is not approved for real student records.
+We built it with Next.js 16 and Supabase (Postgres plus sign-in).
 
-## Status
+> Only use the synthetic data in `samples/synthetic/app/` for now. SOMA hasn't approved anywhere to
+> store real student records yet, and the Supabase free tier isn't approved for that.
 
-| Part | Status |
-| --- | --- |
-| Invite-only login, sign-out, route protection | Done |
-| Database schema with row level security and an append-only audit log | Done (`supabase/migrations/0001_init.sql`) |
-| Overview page (row counts) | Done |
-| Upload + contract validation | To do |
-| Review queue (sort, filters, Same / Different / Skip, bulk confirm 9-10) | To do |
-| Decision log + undo + `decisions.csv` download | To do |
-| Export with `person_id` (chains grouped) | To do |
+## What it does
+
+The app has five pages, used roughly in this order.
+
+### Overview
+
+Shows which step you're on (upload, review or export), links to the next one, and counts records and
+pairs.
+
+### Upload
+
+Pick `participants_clean.csv` and `match_candidates.csv`. The app checks both against the shared
+contract before saving anything and lists any problems by file, row and column. Columns that aren't
+in the contract are ignored. Re-uploading replaces the records and pairs but keeps past decisions.
+
+### Review queue
+
+One pair at a time, highest score first, with the two records side by side and differences
+highlighted.
+
+- Mark each pair as the same person (S), different people (D), or skip it for now (N). U undoes your
+  last decision.
+- Filter by score range or school. Pairs scored 1–4 are hidden by default.
+- Pairs scored 9–10 can be confirmed all at once.
+- A pair marked as different people doesn't come back unless that decision is undone.
+
+### Decision log
+
+Every decision, with who made it and when. Undoing adds a new row rather than changing an old one.
+You can filter the log, undo any decision that's still in effect, and download it as
+`decisions.csv`.
+
+### Export
+
+Gives every student one `person_id`. Records marked as the same person share an ID, including through
+chains (if A matches B and B matches C, all three match). Download as `.xlsx` or `.csv`. Before you
+download, the page lists the merged groups and warns about any pair marked as different people that
+a chain put together anyway.
+
+### Security and tests
+
+Only approved reviewers can sign in, and the database itself rejects requests from anyone else.
+Uploaded CSVs aren't stored, only their rows. See
+[How access control works](#how-access-control-works).
+
+`npm test` runs the tests against the synthetic samples, including every broken file in
+`samples/synthetic/app/invalid/` and the expected `person_id` groups.
 
 ## One-time setup
 
@@ -26,8 +70,9 @@ Stack: **Next.js 16** (App Router, TypeScript, Tailwind) + **Supabase** (Postgre
 
 In the Supabase dashboard for the **Review App** project:
 
-1. **Create the tables:** go to SQL Editor, choose New query, paste all of
-   [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql) and click Run.
+1. **Create the tables:** go to SQL Editor, choose New query, paste all of each file in
+   [`supabase/migrations/`](supabase/migrations/) and click Run. Run them in number order
+   (`0001_…`, then `0002_…`), each one once.
 2. **Turn off public sign-up:** go to Authentication → Sign In / Providers and switch off
    **Allow new users to sign up**. (Even if this is left on, people outside the reviewers list
    can't see any data, but keep it off.)
@@ -62,7 +107,73 @@ npm install
 npm run dev        # http://localhost:3000
 ```
 
-Other scripts: `npm run build`, `npm run lint`.
+Other scripts: `npm test` (validation tests against `samples/synthetic/app/`), `npm run build`,
+`npm run lint`.
+
+## Uploading data
+
+On the Upload page, pick `participants_clean.csv` and `match_candidates.csv`, then click **Check files**.
+- The browser checks both files against the contract and lists every problem by row and column. Try
+  the files in `samples/synthetic/app/invalid/` to see the messages.
+- Columns that aren't in the contract (such as `shirt_size`) are ignored and listed. `person_id` may be
+  missing from the participants file.
+- **Replace current data** sends the files to the server, which checks them again, then swaps both tables
+  in one transaction (`replace_dataset()`): either all of it saves or none of it does.
+- Each upload is recorded in the `uploads` table. Decisions are never removed by an upload.
+- The CSV files themselves are never stored, only the checked rows.
+
+## Reviewing pairs
+
+The Review queue shows one pending pair at a time, highest score first, with both records side by side.
+Rows that differ are highlighted.
+- **Same person (S)** / **Different people (D)** each add a row to the decision log. **Skip (N)** moves
+  the pair to the back of the line for this visit and isn't logged. **Undo (U)** reverses your last decision.
+- Filters: a score range (default 5-10; 1-4 is hidden by default) and a school (a pair matches if
+  either record is at that school).
+- **Confirm all as same person** marks every pending 9-10 pair in the current school filter. Each pair is
+  logged separately and can be undone.
+- A pair with an active decision never appears in the queue, so pairs marked "different" stay gone.
+  Undo works like a stack: `different → undo → same` ends as "same", and `same → undo` puts the pair back.
+- If two reviewers decide the same pair at once, the second one gets a "reload" message instead of a
+  duplicate decision.
+
+## Decision log
+
+The Decision log lists every row of the audit log, newest first, with the reviewer, the time (Eastern),
+the pair and its current status:
+- **Current:** this decision is in effect, and has an **Undo** button.
+- **Replaced by a later decision:** a newer decision on the same pair is in effect. It becomes current
+  again if that newer one is undone.
+- **Undone:** a later undo reversed it. Undo rows say which decision they reversed.
+
+Filters (combine freely): current decisions only, reviewer, decision type (same / different / undo),
+score range, and name or record ID search. The log shows 50 rows per page with numbered pages
+(page 1 = newest); change `PAGE_SIZE` in `src/app/(review)/log/page.tsx` to adjust. Scores come from the current upload, so a score filter
+hides decisions about pairs that are no longer in the data; "All scores" shows them. **Download decisions.csv**
+(`/log/decisions.csv`) gives the full log in the contract format (`record_a, record_b, decision,
+reviewed_by, reviewed_at`, times in ISO 8601 UTC). Values that Excel would run as formulas are escaped.
+
+Undo from the log is refused if anyone changed that pair after the page loaded, so you never undo a
+decision you didn't see.
+
+## Export for Tableau
+
+The Export page downloads `final_export.xlsx` (or `.csv`): every participant row plus `person_id`.
+- Records linked by current "Same person" decisions share one `person_id`, including through chains
+  (A=B and B=C puts A, B and C together even if A-C was never a pair). Every other record gets its own.
+- `person_id` comes from the group's smallest `record_id` (`rec_000123` → `per_000123`), so a student
+  keeps the same ID across exports unless their group gains a record with a smaller ID.
+- Any `person_id` already in the uploaded file is replaced by the app's grouping.
+- The page shows how many pairs are still pending, a preview of linked records, and **conflicts**:
+  pairs marked "different" that a chain of "same" decisions joined anyway. Fix those by undoing a
+  decision in the log.
+- The xlsx has a "Participants" sheet (dates are real Excel dates, `dob_is_estimated` is TRUE/FALSE,
+  student IDs keep leading zeros) and an "Export info" sheet (who exported, when, counts).
+- **Column order:** contract order for now. Change `EXPORT_COLUMNS` in `src/lib/export.ts` once Mia
+  confirms the master workbook layout.
+
+**Record IDs must stay the same across re-runs of the pipeline.** Decisions are tied to `record_id`.
+If a new upload doesn't contain records that past decisions refer to, the page warns before you upload.
 
 ## How access control works
 

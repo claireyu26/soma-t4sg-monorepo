@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "SOMA Review",
+  title: "SOMA School Data Reviewer",
   description: "Review likely duplicate student records for Special Olympics Massachusetts",
 };
 

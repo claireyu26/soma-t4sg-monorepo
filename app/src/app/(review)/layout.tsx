@@ -18,7 +18,7 @@ export default async function ReviewLayout({ children }: { children: ReactNode }
     <div className="flex flex-1 flex-col">
       <header className="border-b border-neutral-200 dark:border-neutral-800">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
-          <span className="font-semibold">SOMA Review</span>
+          <span className="font-semibold">SOMA School Data Reviewer</span>
           <nav className="flex flex-wrap gap-4 text-sm">
             {NAV.map((item) => (
               <Link key={item.href} href={item.href} className="hover:underline">
