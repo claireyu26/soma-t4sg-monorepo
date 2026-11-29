@@ -147,3 +147,30 @@ vite.config.ts.timestamp-*
 
 # Turbo Repo
 .turbo
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+
+# ---------------------------------------------------------------------------
+# Real-data protection (see README > Security). Roster/export file types are
+# ignored everywhere. The only exceptions are synthetic samples and non-PII
+# reference files that ingest needs (school alias table, blank template).
+# ---------------------------------------------------------------------------
+data/
+output/
+*.xlsx
+*.xlsm
+*.xls
+*.csv
+*.tsv
+*.pdf
+*.doc
+*.docx
+!samples/synthetic/**
+!ingest/reference/*.csv
+!ingest/templates/*.csv

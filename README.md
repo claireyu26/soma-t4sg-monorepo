@@ -134,7 +134,7 @@ Conventions: dates `YYYY-MM-DD`; role = `Athlete` / `Unified Partner` / `Unknown
 
 1. Sign SOMA's tech/security policy before accessing any real data.
 2. **No real data in this repo, ever:** no rosters, exports, or screenshots of real records. Git history keeps everything, so deleting a file afterward doesn't remove it.
-3. Data files (`*.xlsx`, `*.csv`, `*.pdf`, `*.docx`) are git-ignored everywhere except `samples/synthetic/`. Don't override this.
+3. Data files (`*.xlsx`, `*.csv`, `*.pdf`, `*.docx`, …) and `output/` are git-ignored everywhere except `samples/synthetic/` and two non-PII reference folders (`ingest/reference/` for the school alias table, `ingest/templates/` for the blank roster template). Don't override this.
 4. Real data only on SOMA-approved storage. Never on personal laptops, email, Slack, Notion, or AI tools.
 5. Secrets go in `.env` (git-ignored), never in code.
 6. Nothing in this project writes to Salesforce.

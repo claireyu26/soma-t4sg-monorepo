@@ -1,0 +1,8 @@
+# Bellingham rosters. Ingest reads the layout by itself; this config only says which
+# district the file is from, so abbreviations like BHS map to Bellingham's schools.
+name = "bellingham"
+description = "Bellingham district rosters (Name / School / Grade, one tab per district)."
+district = "Bellingham"
+
+[match]
+file_patterns = ["*bellingham*"]

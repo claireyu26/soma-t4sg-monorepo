@@ -1,0 +1,11 @@
+# Brockton SDG rosters. Ingest reads the layout by itself (title row, header on row 3,
+# two tabs); this config says the district (BHS = Brockton High here) and the event.
+name = "brockton_sdg"
+description = "Brockton SDG rosters (Student Name / DOB / Grade / School / Teacher)."
+district = "Brockton"
+
+[match]
+file_patterns = ["*brockton*"]
+
+[defaults]
+event = "Brockton SDG"

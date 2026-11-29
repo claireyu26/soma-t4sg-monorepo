@@ -1,0 +1,11 @@
+# Boston Special Games paper forms, typed into a CSV. We haven't seen a real one yet;
+# the layout is detected automatically, this only names the event.
+name = "boston_special_games"
+description = "Boston Special Games forms typed into CSV."
+district = "Boston"
+
+[match]
+file_patterns = ["*boston*"]
+
+[defaults]
+event = "Boston Special Games"
