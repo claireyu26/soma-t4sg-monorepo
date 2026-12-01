@@ -147,3 +147,20 @@ vite.config.ts.timestamp-*
 
 # Turbo Repo
 .turbo
+
+# Virtual environment
+.venv
+
+# Extra markdown files
+Guidelines.md
+
+# Data files: never commit real student data (PII).
+# Synthetic samples under samples/synthetic/ are the only exception.
+data/
+output/
+*.xlsx
+*.xls
+*.csv
+*.pdf
+*.docx
+!samples/synthetic/**
