@@ -39,7 +39,8 @@ async function siteOrigin(): Promise<string> {
 
 /**
  * Creates an account that can't see any data until a current reviewer approves it on the
- * People page. Supabase emails a confirmation link first; only confirmed emails can be approved.
+ * People page. With "Confirm email" off in Supabase (the simple setup) the person is signed
+ * in straight away and lands on the waiting page. With it on, Supabase emails a link first.
  */
 export async function signUp(_prev: SignUpState, formData: FormData): Promise<SignUpState> {
   const name = String(formData.get("name") ?? "").replace(/\s+/g, " ").trim();
@@ -50,7 +51,7 @@ export async function signUp(_prev: SignUpState, formData: FormData): Promise<Si
   if (password.length < 10) return { error: "Use a password of at least 10 characters." };
 
   const supabase = await createClient();
-  const { error } = await supabase.auth.signUp({
+  const { data, error } = await supabase.auth.signUp({
     email,
     password,
     options: { data: { display_name: name }, emailRedirectTo: `${await siteOrigin()}/auth/confirm` },
@@ -63,6 +64,7 @@ export async function signUp(_prev: SignUpState, formData: FormData): Promise<Si
     if (error.code === "over_email_send_rate_limit") {
       return { error: "Too many sign-ups right now. Try again in an hour, or ask the team to add you." };
     }
+    if (error.code === "user_already_exists") return { error: "There's already an account with that email. Sign in instead." };
     if (error.code === "weak_password") return { error: "Choose a stronger password." };
     if (error.code === "email_address_invalid") return { error: "That email address can't be used. Check it for typos." };
     if (error.code === "email_address_not_authorized") {
@@ -71,6 +73,7 @@ export async function signUp(_prev: SignUpState, formData: FormData): Promise<Si
     }
     return { error: "Couldn't create the account. Try again, or ask the team to add you." };
   }
-  // Same answer whether or not the email already had an account, so the form doesn't reveal who has one.
+  // Signed in already (no email confirmation): go to the app, which shows the waiting page.
+  if (data.session) redirect("/");
   return { sent: true };
 }

@@ -10,8 +10,8 @@ export default function SignUpPage() {
       <div className="w-full max-w-sm">
         <h1 className="text-xl font-semibold">Create an account</h1>
         <p className="mt-1 mb-6 text-sm text-neutral-600 dark:text-neutral-400">
-          After you confirm your email, a current reviewer needs to approve you before you can see any student
-          records.
+          A current reviewer needs to approve you before you can see any student records. Let them know you&apos;ve
+          signed up.
         </p>
         <SignUpForm />
         <p className="mt-6 text-sm text-neutral-600 dark:text-neutral-400">

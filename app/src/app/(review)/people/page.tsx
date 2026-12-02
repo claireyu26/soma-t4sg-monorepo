@@ -54,7 +54,8 @@ export default async function PeoplePage() {
           </Table>
         )}
         <p className="text-xs text-neutral-500">
-          Only people who have confirmed their email are listed, so nobody can sign up with someone else&apos;s address.
+          Anyone can type any email when signing up, so only approve people you were expecting. If unsure, check with
+          them first.
         </p>
       </section>
 
