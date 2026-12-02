@@ -136,7 +136,8 @@ then stores the result.
   by `save_dataset()` in the database (migration 0004).
 - The server needs Python with the pipeline's requirements: run the root README's setup so `.venv/`
   exists next to `app/`, or set `PIPELINE_PYTHON` / `PIPELINE_ROOT` in `.env.local`. Hosting therefore
-  needs a server with both Node and Python (Vercel's serverless functions won't run it as is).
+  needs a server with both Node and Python (Vercel's serverless functions won't run it as is). The
+  repo-root `Dockerfile` packages both, and `render.yaml` deploys it on Render (see "Deploying" below).
 - Uploaded files only touch a temporary folder that is deleted straight after.
 
 ### Schools page
@@ -280,3 +281,19 @@ app/
   requires its own Postgres.
 - Pairs are unordered: always store them with `record_a < record_b` (`pairKey()` in `contract.ts`).
   The database enforces this.
+
+## Deploying (Render)
+
+The app runs Python on its server, so it's deployed as one Docker container (repo-root `Dockerfile`)
+rather than on Vercel.
+
+1. In Render: **New → Blueprint**, connect the GitHub repo, and pick the branch to deploy. Render reads
+   `render.yaml`.
+2. Enter `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` when asked (same values as
+   `.env.local`). They're built into the browser code, so changing them needs a redeploy.
+3. Render builds and deploys on every push to that branch.
+
+The free plan sleeps after about 15 minutes without visits; the first visit after that takes up to a
+minute. To test the image locally: `docker build -t soma-review --build-arg NEXT_PUBLIC_SUPABASE_URL=...
+--build-arg NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=... .` then `docker run -p 3000:3000 -e
+NEXT_PUBLIC_SUPABASE_URL=... -e NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=... soma-review`.
