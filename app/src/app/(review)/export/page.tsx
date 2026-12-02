@@ -41,14 +41,16 @@ export default async function ExportPage() {
           </p>
         </div>
         <div className="flex gap-3">
+          {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- file download, not a page */}
           <a
-            href="/export/final_export.xlsx"
+            href="/export/download/xlsx"
             className="rounded-md bg-neutral-900 px-4 py-2 text-sm font-medium text-white dark:bg-white dark:text-neutral-900"
           >
             Download .xlsx
           </a>
+          {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- file download, not a page */}
           <a
-            href="/export/final_export.csv"
+            href="/export/download/csv"
             className="rounded-md border border-neutral-300 px-4 py-2 text-sm font-medium dark:border-neutral-700"
           >
             Download .csv
