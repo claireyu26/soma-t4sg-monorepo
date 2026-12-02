@@ -148,11 +148,19 @@ vite.config.ts.timestamp-*
 # Turbo Repo
 .turbo
 
-# Python
-.venv/
-__pycache__/
-*.pyc
-.pytest_cache/
+# Virtual environment
+.venv
 
-# Pipeline output can contain real student data: never commit it
-/output/
+# Extra markdown files
+Guidelines.md
+
+# Data files: never commit real student data (PII).
+# Synthetic samples under samples/synthetic/ are the only exception.
+data/
+output/
+*.xlsx
+*.xls
+*.csv
+*.pdf
+*.docx
+!samples/synthetic/**

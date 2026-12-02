@@ -1,0 +1,23 @@
+import type { NextConfig } from "next";
+
+const nextConfig: NextConfig = {
+  // Cache Components is off on purpose: every page reads the signed-in user's
+  // session and shows student PII, so nothing should be prerendered or cached
+  // on the server. All routes render per request.
+  cacheComponents: false,
+  experimental: {
+    // Uploads send both CSVs to a Server Action (default limit is 1 MB).
+    // Keep in step with MAX_UPLOAD_BYTES in src/lib/contract.ts.
+    serverActions: { bodySizeLimit: "10mb" },
+  },
+  turbopack: {
+    rules: {
+      "*.css": {
+        loaders: ["@tailwindcss/turbopack"],
+        as: "*.css",
+      },
+    },
+  },
+};
+
+export default nextConfig;

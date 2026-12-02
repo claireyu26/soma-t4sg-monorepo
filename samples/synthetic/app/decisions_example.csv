@@ -1,0 +1,9 @@
+record_a,record_b,decision,reviewed_by,reviewed_at
+rec_000085,rec_000148,same,mia.test@example.org,2025-11-24T14:02:11Z
+rec_000044,rec_000162,different,mia.test@example.org,2025-11-24T14:03:40Z
+rec_000021,rec_000077,same,kevin.test@example.org,2025-11-24T14:05:02Z
+rec_000021,rec_000077,undo,kevin.test@example.org,2025-11-24T14:05:30Z
+rec_000048,rec_000159,different,mia.test@example.org,2025-11-24T14:07:15Z
+rec_000048,rec_000159,undo,mia.test@example.org,2025-11-24T14:07:21Z
+rec_000048,rec_000159,same,mia.test@example.org,2025-11-24T14:07:33Z
+rec_000015,rec_000131,same,kevin.test@example.org,2025-11-24T14:10:48Z
