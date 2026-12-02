@@ -1,11 +1,14 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { KNOWN_FLAGS } from "./contract";
 import { checkDataset, validateCandidates, validateParticipants, type Issue } from "./validate";
 
 // Synthetic samples (fake people) shared with the rest of the repo.
 const SAMPLES = join(__dirname, "../../../samples/synthetic/app");
-const read = (name: string) => readFileSync(join(SAMPLES, name), "utf-8");
+// Git on Windows (core.autocrlf) checks the samples out with CRLF; tests that edit lines
+// split on "\n", so read them with LF everywhere. CRLF handling has its own test below.
+const read = (name: string) => readFileSync(join(SAMPLES, name), "utf-8").replace(/\r\n/g, "\n");
 
 const participants = read("participants_clean.csv");
 const candidates = read("match_candidates.csv");
@@ -161,4 +164,11 @@ describe("format tolerance", () => {
     const r = validateCandidates("record_a,record_b,score,reasons\nrec_1,rec_2,7,Pe�a\n", ids);
     expect(r.issues).toEqual([expect.objectContaining({ level: "warning" })]);
   });
+});
+
+it("knows every flag the cleaning step can add (ingest/flags.py)", () => {
+  const py = readFileSync(join(__dirname, "../../../ingest/flags.py"), "utf-8");
+  const ingestFlags = [...py.matchAll(/^\s{4}"([a-z0-9_]+)": \(/gm)].map((m) => m[1]);
+  expect(ingestFlags.length).toBeGreaterThan(10);
+  expect([...KNOWN_FLAGS].sort()).toEqual([...ingestFlags].sort());
 });

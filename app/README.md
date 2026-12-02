@@ -112,7 +112,49 @@ Other scripts: `npm test` (validation tests against `samples/synthetic/app/`), `
 
 ## Uploading data
 
-On the Upload page, pick `participants_clean.csv` and `match_candidates.csv`, then click **Check files**.
+### Raw rosters (the normal way)
+
+Drag in any number of roster files exactly as schools sent them (.xlsx, .csv, .tsv, .docx), or pick a
+whole folder. **Clean and preview** runs the repo's own cleaning (`ingest/`) and duplicate scoring
+(`dedup/`) on the server and shows what it found, without saving. **Save to the app** / **Add to the app**
+then stores the result.
+- Nothing has to be fixed first: problems are flagged on the rows, not rejected. Files that can't be read
+  (old .xls/.doc, PDFs) are listed and the rest still go in.
+- New files are **added** to what's already in the app. Uploading a file with the same name again
+  replaces that file's earlier rows. Duplicates are always re-scored across all records.
+- Past decisions are kept, as before.
+- **School year:** optional box on the form, used only for rows and files that don't say their own
+  (passed to ingest as `--school-year`).
+- **New versions of a file:** if a new file's name looks like an older one in the app ("Roster v2.xlsx",
+  "Roster (1).xlsx", "Roster - updated.xlsx"), the preview asks whether it replaces the older one. Years
+  and other numbers aren't ignored, so "Games 2025" and "Games 2026" are never paired.
+- **Files in the app:** the Upload page lists every file the current records came from, with a **Remove**
+  button that takes its records out and re-scores duplicates.
+- **Rows left out** by the cleaning (no name, repeated header, ...) are listed in the preview.
+- **Two people at once:** a save is refused if anyone else saved since your preview (or since the page
+  loaded, for Remove and school matches), so nobody's upload is silently overwritten. This is enforced
+  by `save_dataset()` in the database (migration 0004).
+- The server needs Python with the pipeline's requirements: run the root README's setup so `.venv/`
+  exists next to `app/`, or set `PIPELINE_PYTHON` / `PIPELINE_ROOT` in `.env.local`. Hosting therefore
+  needs a server with both Node and Python (Vercel's serverless functions won't run it as is).
+- Uploaded files only touch a temporary folder that is deleted straight after.
+
+### Schools page
+
+Lists school values the cleaning couldn't match ("BHS", "Downey"), with how many records use each. Pick
+or type the official school and click **Match**: the app fills in school and county on those records,
+re-scores duplicates, and saves the match in `public.school_aliases` so every later upload uses it too
+(on top of `ingest/reference/school_aliases.csv`). App matches are statewide (no district). Copy them into
+the repo's CSV now and then so the Python pipeline run by hand uses them as well.
+
+When a file has no school column and the school comes from the file itself (a "School Name:" box or the
+format config), ingest leaves `school_raw` blank. The app fills it with that file-level value so those
+records can be matched here too.
+
+### Already-cleaned CSVs (advanced)
+
+Under **Advanced** on the Upload page you can still upload a `participants_clean.csv` and
+`match_candidates.csv` you made yourself. This replaces everything. Pick both files, then click **Check files**.
 - The browser checks both files against the contract and lists every problem by row and column. Try
   the files in `samples/synthetic/app/invalid/` to see the messages.
 - Columns that aren't in the contract (such as `shirt_size`) are ignored and listed. `person_id` may be

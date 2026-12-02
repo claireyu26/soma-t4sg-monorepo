@@ -6,6 +6,7 @@ import { requireReviewer } from "@/lib/auth";
 const NAV = [
   { href: "/", label: "Overview" },
   { href: "/upload", label: "Upload" },
+  { href: "/schools", label: "Schools" },
   { href: "/queue", label: "Review queue" },
   { href: "/log", label: "Decision log" },
   { href: "/export", label: "Export" },
