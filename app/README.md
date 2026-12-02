@@ -297,3 +297,22 @@ The free plan sleeps after about 15 minutes without visits; the first visit afte
 minute. To test the image locally: `docker build -t soma-review --build-arg NEXT_PUBLIC_SUPABASE_URL=...
 --build-arg NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=... .` then `docker run -p 3000:3000 -e
 NEXT_PUBLIC_SUPABASE_URL=... -e NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=... soma-review`.
+
+## Accounts: sign up on the website, reviewers approve
+
+Anyone can click **Create an account** on the sign-in page. They confirm their email, then wait on a
+"Waiting for approval" screen and see no data. Any current reviewer approves or declines them on the
+**People** page, which also lists reviewers (with who approved them) and can remove anyone except yourself.
+Only confirmed emails are listed, so nobody can sign up with someone else's address. This uses migration
+0005; the database still enforces access (RLS requires `is_reviewer()`), so the website can't be bypassed.
+
+Supabase settings this needs (Authentication in the dashboard):
+- **Sign In / Providers:** "Allow new users to sign up" **on**, "Confirm email" **on**.
+- **URL Configuration:** Site URL = the deployed address (e.g. `https://soma-review-app.onrender.com`), and
+  add `http://localhost:3000/**` and `https://<deployed address>/**` to Redirect URLs, so the link in the
+  confirmation email comes back to the app (`/auth/confirm`).
+- **Emails → SMTP Settings:** Supabase's built-in email only sends to members of your Supabase team and only
+  about 2 emails an hour. For anyone else to sign up, set up custom SMTP (e.g. Resend, SendGrid or a SOMA
+  mail account).
+
+The first reviewer still has to be added by hand (see "One-time setup").
