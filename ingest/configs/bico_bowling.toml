@@ -1,0 +1,13 @@
+# BICO bowling rosters (Word). The document's title says "Names for BICO Bowling, BICO
+# Collaborative ... all traditional athletes", which ingest can't read as data, so the
+# school, event and role for the whole file are set here.
+name = "bico_bowling"
+description = "BICO Collaborative bowling roster (Word: lines of text plus tables)."
+
+[match]
+file_patterns = ["*bico*"]
+
+[defaults]
+school = "BICO"
+event = "BICO Bowling"
+role = "Athlete"

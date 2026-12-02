@@ -1,0 +1,18 @@
+raw_value,school_name,county,district,notes
+BHS,Bellingham High School,Norfolk,Bellingham,From the project plan's example row. Mia to confirm.
+BHS,Brockton High School,Plymouth,Brockton,SYNTHETIC placeholder (same abbreviation; different district). Mia to confirm.
+Bellingham High School,Bellingham High School,Norfolk,,SYNTHETIC placeholder. Replace with Mia's School + County Filter list.
+Bellingham Middle School,Bellingham Middle School,Norfolk,,SYNTHETIC placeholder
+Stall Brook Elementary School,Stall Brook Elementary School,Norfolk,,SYNTHETIC placeholder
+Millville Elementary School,Millville Elementary School,Worcester,,SYNTHETIC placeholder
+Frederick W. Hartnett Middle School,Frederick W. Hartnett Middle School,Worcester,,SYNTHETIC placeholder
+Brockton High School,Brockton High School,Plymouth,,SYNTHETIC placeholder
+Mark G Hoyle Elementary School,Mark G Hoyle Elementary School,Bristol,,SYNTHETIC placeholder
+Charlestown High School,Charlestown High School,Suffolk,,SYNTHETIC placeholder
+Charlestown High,Charlestown High School,Suffolk,Boston,SYNTHETIC placeholder
+Charlestown HS,Charlestown High School,Suffolk,Boston,SYNTHETIC placeholder
+Brighton High School,Brighton High School,Suffolk,,SYNTHETIC placeholder
+Brighton HS,Brighton High School,Suffolk,Boston,SYNTHETIC placeholder
+Brighton High,Brighton High School,Suffolk,Boston,SYNTHETIC placeholder
+Madison Park Technical Vocational High School,Madison Park Technical Vocational High School,Suffolk,,SYNTHETIC placeholder
+Madison Park,Madison Park Technical Vocational High School,Suffolk,Boston,SYNTHETIC placeholder
