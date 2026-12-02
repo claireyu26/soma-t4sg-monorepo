@@ -1,0 +1,105 @@
+# Dedup settings. Everything tunable lives here: change a number, re-run, no code change.
+#
+# How a pair gets its score:
+#   1. Each signal (student ID, names, DOB, school, gender) adds or subtracts points.
+#   2. The point total is turned into a 1-10 score with [score].point_floors.
+#   3. Pairs scoring below [output].min_score are left out of match_candidates.csv.
+
+[output]
+# Pairs scoring below this are not written to match_candidates.csv (they're very unlikely).
+min_score = 3
+
+[bands]
+# What the scores mean for reviewers. The app uses these to group the queue;
+# the age report treats pairs at or above `certain` as the same person.
+certain = 9   # 9-10: almost certainly the same person
+review = 5    # 5-8: possible, goes to the review queue; below 5: unlikely
+
+[blocking]
+# Only pairs that share at least one of these keys get compared.
+#   birth_year           same birth year (real or estimated DOB)
+#   last_name_prefix     same first N letters of last name
+#   student_id           same student ID
+#   school_first_initial same school + same first initial
+keys = ["birth_year", "last_name_prefix", "student_id", "school_first_initial"]
+last_name_prefix_length = 3
+
+[similarity]
+# Jaro-Winkler similarity (0-1) at or above this counts as "similar" names.
+name_similar = 0.88
+# A one-letter typo is only trusted on names at least this long ("Al" vs "Ed" is not a typo).
+typo_min_length = 4
+# Real DOB vs estimated DOB: birth years this close count as consistent.
+estimated_year_tolerance = 1
+
+[weights]
+# Points added (+) or subtracted (-) per signal. A signal that doesn't apply adds 0.
+
+# Student ID (only some districts give one)
+student_id_same = 8
+student_id_conflict = -8         # different IDs, same school or county (our stand-in for "same district")
+
+# Last name
+last_name_exact = 3
+last_name_typo = 2.5             # one letter off
+last_name_similar = 1.5          # sounds alike, very similar, or one part of a hyphenated name
+last_name_different = -3
+
+# First name
+first_name_exact = 3
+first_name_typo = 2.5
+first_name_nickname = 2          # Mike / Michael, from nicknames.csv
+first_name_similar = 1
+first_name_initial = 1           # "J" vs "Jordan"
+first_name_different = -4        # pushes twins down
+
+# First and last name swapped between the two records (name order mistake)
+names_swapped = 5
+
+# Date of birth, both real
+dob_exact = 4
+dob_swapped = 3                  # day and month swapped
+dob_one_digit = 3                # a single digit differs
+dob_different = -5
+# Date of birth, at least one estimated (10/31 placeholder): weak evidence only
+dob_estimated_consistent = 0.5   # birth years within the tolerance above
+dob_estimated_conflict = -1      # never strongly against
+
+# School
+school_same = 1.5
+school_feeder = 0.5              # feeder pair listed in feeders.csv
+school_same_county = 0.5
+school_different_county = -1
+
+# Gender (Unknown on either side is neutral)
+gender_same = 0.5
+gender_different = -1            # mild: could be a data error
+
+[score]
+# Point totals -> scores 2..10. A pair needs at least point_floors[i] points to get score i+2;
+# anything below the first floor scores 1. Must be in increasing order (9 numbers).
+#               2     3    4    5    6    7    8    9   10
+point_floors = [-3,   0, 1.5,   3, 4.5,   6, 7.5,  9,  11]
+
+[age]
+# Date ages are calculated on: "today" or a date like "2025-09-01".
+as_of = "today"
+# Age bands for the counts table: [label, min age, max age] (inclusive).
+bands = [
+  ["Under 14", 0, 13],
+  ["14-17", 14, 17],
+  ["18-21", 18, 21],
+  ["22+", 22, 200],
+]
+# Students who will turn `aging_out_age` within `aging_out_years` years are listed.
+aging_out_age = 22
+aging_out_years = 2
+
+[evaluation]
+# Score cutoffs tested against the answer key ("pairs at or above this score count as duplicates").
+cutoffs = [3, 5, 7, 9]
+# Recommendation targets: the "certain" cutoff is the lowest score where every score level from
+# there up to 10 is at least certain_min_precision correct; the "review" cutoff is the highest
+# score that still catches review_min_recall of true duplicates.
+certain_min_precision = 0.98
+review_min_recall = 0.99
