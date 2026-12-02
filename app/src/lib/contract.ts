@@ -18,10 +18,18 @@ export const GENDERS = ["Male", "Female", "Other", "Unknown"] as const;
 export const ROLES = ["Athlete", "Unified Partner", "Unknown"] as const;
 export const DECISIONS = ["same", "different", "undo"] as const;
 
-/** Flags named in the Guidelines cleaning rules. Others are allowed but get a warning. */
+/**
+ * Every flag the cleaning step (ingest/flags.py) can add. Others are allowed but get a warning.
+ * A test checks this list against ingest/flags.py, so add new flags there first, then here.
+ */
 export const KNOWN_FLAGS = [
-  "name_reordered", "name_split_guess", "school_from_file", "school_missing",
-  "school_unmapped", "dob_implausible", "grade_12plus", "role_ambiguous",
+  "name_reordered", "name_split_guess", "name_nickname_in_parens", "name_chars_removed",
+  "school_from_file", "school_sheet_mismatch", "school_missing", "school_unmapped",
+  "dob_2digit_year", "dob_day_month_swapped", "dob_unparsed", "dob_implausible",
+  "dob_estimated_from_grade", "dob_missing", "dob_1031_assumed_placeholder",
+  "grade_12plus", "grade_unrecognized", "gender_other",
+  "role_ambiguous", "role_unrecognized", "role_from_file",
+  "parsed_from_text", "school_year_missing", "school_year_unrecognized",
 ] as const;
 
 export type Gender = (typeof GENDERS)[number];
@@ -52,6 +60,9 @@ export function pairKey(a: string, b: string): [string, string] {
 
 /** Upload size cap for both files together. Keep below serverActions.bodySizeLimit in next.config.ts. */
 export const MAX_UPLOAD_BYTES = 9 * 1024 * 1024;
+
+/** Size cap for all raw roster files in one upload. Keep below serverActions.bodySizeLimit in next.config.ts. */
+export const MAX_ROSTER_BYTES = 50 * 1024 * 1024;
 
 /** Score bands from Guidelines: 9-10 likely same, 5-8 review, 1-4 hidden by default. */
 export const SCORE_BANDS = {

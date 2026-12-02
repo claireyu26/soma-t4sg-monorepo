@@ -6,9 +6,11 @@ import { requireReviewer } from "@/lib/auth";
 const NAV = [
   { href: "/", label: "Overview" },
   { href: "/upload", label: "Upload" },
+  { href: "/schools", label: "Schools" },
   { href: "/queue", label: "Review queue" },
   { href: "/log", label: "Decision log" },
   { href: "/export", label: "Export" },
+  { href: "/people", label: "People" },
 ];
 
 export default async function ReviewLayout({ children }: { children: ReactNode }) {

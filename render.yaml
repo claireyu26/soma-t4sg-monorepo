@@ -1,0 +1,16 @@
+# Render Blueprint for the review app. In Render: New > Blueprint > pick this repo.
+# Render asks for the two Supabase values (sync: false = you type them in; nothing secret is stored here).
+services:
+  - type: web
+    name: soma-review-app
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: free
+    region: virginia
+    healthCheckPath: /login
+    envVars:
+      - key: NEXT_PUBLIC_SUPABASE_URL
+        sync: false
+      - key: NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+        sync: false
