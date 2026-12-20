@@ -42,7 +42,7 @@ pytest ingest                          # about 3 seconds
 ## Command
 
 ```
-python -m ingest <roster folder> [--out output/] [--school-year 2025-26]
+python -m ingest <roster folder> [--out output/] [--school-year 2025-26] [--district Brockton]
                  [--configs ingest/configs] [--aliases ingest/reference/school_aliases.csv]
                  [--today YYYY-MM-DD]
 ```
@@ -52,12 +52,15 @@ python -m ingest <roster folder> [--out output/] [--school-year 2025-26]
 | `<roster folder>` | Every roster file in it (and subfolders). Hidden files, Office `~$` lock files and `.txt`/`.md` notes are skipped. |
 | `--out` | Where the three output files go. Default `output/` (git-ignored). |
 | `--school-year` | School year for rosters that don't say. A year or date written in the file wins over this. |
+| `--district` | District for files whose format config doesn't name one, so district-only school abbreviations (`BHS` in Brockton) are read. The review app passes the School district typed on its Upload page. |
 | `--configs` | Folder of optional format configs. Default `ingest/configs/`. |
 | `--aliases` | School alias table. Default `ingest/reference/school_aliases.csv`. |
 | `--today` | Date to check ages against. Default today; tests pin it so they don't break next year. |
 
 Exit codes: `0` all files imported, `2` some files couldn't be imported (output still
-written, reasons in the report), `1` setup problem (bad config, missing folder).
+written, reasons in the report), `1` setup problem (bad config, missing folder). A file that
+can't be read for any reason, including an unexpected error, is reported as not imported and
+the rest of the folder still goes in (the traceback goes to stderr).
 
 ## Outputs
 

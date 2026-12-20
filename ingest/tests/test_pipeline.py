@@ -263,3 +263,44 @@ def test_cli_setup_errors_exit_1(tmp_path, capsys):
     assert main([str(tmp_path / "nope")]) == 1
     assert "not found" in capsys.readouterr().err
     assert main([str(ROSTERS), "--school-year", "next year", "--out", str(tmp_path)]) == 1
+
+
+def test_one_file_crashing_doesnt_sink_the_rest(tmp_path, monkeypatch):
+    """An unexpected error in one file (not a ReadError) is reported for that file only."""
+    from ingest import pipeline
+
+    rosters = tmp_path / "in"
+    rosters.mkdir()
+    shutil.copy(ROSTERS / "Mark Hoyle Elem UGD 26 roster - SOMA reg.csv", rosters / "good.csv")
+    shutil.copy(ROSTERS / "Mark Hoyle Elem UGD 26 roster - SOMA reg.csv", rosters / "boom.csv")
+    real_read = pipeline.read_file
+
+    def read_file(path, sheet=None):
+        if path.name == "boom.csv":
+            raise MemoryError()
+        return real_read(path, sheet)
+
+    monkeypatch.setattr(pipeline, "read_file", read_file)
+    res = run(rosters, tmp_path / "out", configs_dir=EMPTY_CONFIGS, today=TODAY)
+    assert [r.source_file for r in res.failed] == ["boom.csv"]
+    assert "ran out of memory" in res.failed[0].error
+    assert {r["source_file"] for r in res.rows} == {"good.csv"}
+
+
+def test_upload_district_reads_district_only_aliases(tmp_path):
+    rosters = tmp_path / "in"  # outputs go next to it, not inside, so they aren't read as rosters
+    rosters.mkdir()
+    (rosters / "roster.csv").write_text("Name,DOB,School\nJane Doe,2010-01-02,BHS\n", encoding="utf-8")
+    no_district = run(rosters, tmp_path / "a", configs_dir=EMPTY_CONFIGS, today=TODAY)
+    assert no_district.rows[0]["school_name"] == ""  # BHS is ambiguous statewide
+    brockton = run(rosters, tmp_path / "b", configs_dir=EMPTY_CONFIGS, today=TODAY, district="Brockton")
+    assert brockton.rows[0]["school_name"] == "Brockton High School"
+
+
+def test_cli_exits_2_when_some_files_fail(tmp_path):
+    # The review app relies on this code to tell "some files unreadable" from a real failure.
+    rosters = tmp_path / "in"
+    rosters.mkdir()
+    shutil.copy(ROSTERS / "Mark Hoyle Elem UGD 26 roster - SOMA reg.csv", rosters / "good.csv")
+    (rosters / "broken.xlsx").write_text("not a zip", encoding="utf-8")
+    assert main([str(rosters), "--out", str(tmp_path / "out"), "--configs", str(EMPTY_CONFIGS)]) == 2

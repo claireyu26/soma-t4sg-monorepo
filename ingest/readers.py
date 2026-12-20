@@ -85,7 +85,15 @@ def _decode(data: bytes) -> str:
 
 
 def _read_text(path: Path) -> list[list[Any]]:
-    text = _decode(path.read_bytes())
+    data = path.read_bytes()
+    if not data.strip():
+        raise ReadError("The file is empty. Check you picked the right file.")
+    if data.startswith(b"PK\x03\x04") or data.startswith(_OLE_SIGNATURE):
+        raise ReadError(
+            f"This is an Excel or Word file with a {path.suffix} name. Rename it to .xlsx "
+            "(or open it in Excel and Save As CSV UTF-8)."
+        )
+    text = _decode(data)
     if path.suffix.lower() == ".tsv":
         delimiter = "\t"
     else:
@@ -98,6 +106,9 @@ def _read_text(path: Path) -> list[list[Any]]:
 
 # --- Excel --------------------------------------------------------------------
 
+# First bytes of an OLE2 compound file: old .xls, .doc, and password-protected (encrypted) .xlsx.
+_OLE_SIGNATURE = bytes.fromhex("D0CF11E0A1B11AE1")
+
 _BAD_DATE = re.compile(r"Cell (\$?[A-Z]+\$?\d+) is marked as a date but the serial value .* outside the limits")
 
 
@@ -106,10 +117,26 @@ def _read_excel(path: Path, sheet: str | None) -> list[Sheet]:
         import openpyxl
     except ImportError as e:  # pragma: no cover
         raise ReadError("openpyxl isn't installed. Run: pip install -r ingest/requirements.txt") from e
+    with open(path, "rb") as f:
+        head = f.read(8)
+    if not head:
+        raise ReadError("The file is empty (0 bytes). Check you picked the right file.")
+    if head == _OLE_SIGNATURE:
+        # Old .xls files and password-protected .xlsx files are both stored in this format.
+        raise ReadError(
+            "This is an old-format Excel file (.xls) or a password-protected workbook, renamed .xlsx. "
+            "Open it in Excel, remove any password (File > Info > Protect Workbook), and Save As "
+            "\"Excel Workbook (.xlsx)\"."
+        )
+    if not head.startswith(b"PK"):
+        raise ReadError("This isn't really an Excel file (it may be a renamed CSV, PDF or web page). Open it in Excel and Save As .xlsx.")
     try:
         wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
-    except Exception as e:  # corrupt file, password-protected, not really xlsx, ...
-        raise ReadError(f"Excel couldn't open this file ({type(e).__name__}: {e}).") from e
+    except Exception as e:  # corrupt or truncated file, ...
+        raise ReadError(
+            f"The file looks damaged, so Excel's format couldn't be read ({type(e).__name__}). "
+            "Open it in Excel and Save As .xlsx again."
+        ) from e
     try:
         if sheet:
             if sheet not in wb.sheetnames:

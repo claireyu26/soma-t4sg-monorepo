@@ -11,21 +11,25 @@ export function Pager({
   page,
   pageCount,
   href,
+  prevLabel = "‹ Newer",
+  nextLabel = "Older ›",
 }: {
   page: number;
   pageCount: number;
   href: (page: number) => string;
+  prevLabel?: string;
+  nextLabel?: string;
 }) {
   if (pageCount <= 1) return null;
   return (
     <nav aria-label="Pages" className="flex flex-wrap items-center gap-1.5">
       {page > 1 ? (
         <Link href={href(page - 1)} className={linkClass}>
-          ‹ Newer
+          {prevLabel}
         </Link>
       ) : (
         <span className={disabledClass} aria-disabled="true">
-          ‹ Newer
+          {prevLabel}
         </span>
       )}
       {pageList(page, pageCount).map((p, i) =>
@@ -45,11 +49,11 @@ export function Pager({
       )}
       {page < pageCount ? (
         <Link href={href(page + 1)} className={linkClass}>
-          Older ›
+          {nextLabel}
         </Link>
       ) : (
         <span className={disabledClass} aria-disabled="true">
-          Older ›
+          {nextLabel}
         </span>
       )}
     </nav>

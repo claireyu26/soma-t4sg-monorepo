@@ -8,7 +8,22 @@ export const PARTICIPANT_COLUMNS = [
   "school_year", "source_file", "source_row", "cleaning_flags", "person_id",
 ] as const;
 
-export const MATCH_COLUMNS = ["record_a", "record_b", "score", "reasons"] as const;
+/**
+ * Fields typed once on the Upload page and stored on every record from that upload (like
+ * School year). They aren't in ingest's participants_clean.csv: the app adds them after
+ * cleaning. A participants_clean.csv uploaded under "Advanced" may include them.
+ * They're exported after person_id (see EXPORT_COLUMNS in export.ts).
+ */
+export const UPLOAD_FIELD_COLUMNS = ["event_name", "sport_name", "school_district"] as const;
+export type UploadFieldColumn = (typeof UPLOAD_FIELD_COLUMNS)[number];
+export const UPLOAD_FIELD_LABELS: Record<UploadFieldColumn, string> = {
+  event_name: "Event name",
+  sport_name: "Sport name",
+  school_district: "School district",
+};
+export const MAX_UPLOAD_FIELD_LENGTH = 200;
+
+export const MATCH_COLUMNS =["record_a", "record_b", "score", "reasons"] as const;
 
 export const DECISION_COLUMNS = [
   "record_a", "record_b", "decision", "reviewed_by", "reviewed_at",

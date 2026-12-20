@@ -9,6 +9,7 @@ import {
   PARTICIPANT_COLUMNS,
   ROLES,
   SCORE_BANDS,
+  UPLOAD_FIELD_COLUMNS,
   pairKey,
   type Gender,
   type Role,
@@ -48,6 +49,14 @@ export type ParticipantRow = {
   source_row: number;
   cleaning_flags: string | null;
   person_id: string | null;
+  /** Upload-level fields (UPLOAD_FIELD_COLUMNS), typed on the Upload page. */
+  event_name?: string | null;
+  sport_name?: string | null;
+  school_district?: string | null;
+  /** The role exactly as the roster wrote it ("Teacher"), from ingest's raw-values file. App only, not exported. */
+  role_raw?: string | null;
+  /** When this record's file was uploaded (kept across later saves). Set by the database. */
+  uploaded_at?: string | null;
 };
 
 export type CandidateRow = { record_a: string; record_b: string; score: number; reasons: string };
@@ -74,10 +83,12 @@ export type DatasetCheck = {
 // Columns whose values may be blank. Everything else in the contract is required.
 const OPTIONAL_VALUES = new Set([
   "dob", "dob_raw", "grade", "school_name", "school_raw", "county", "student_id",
-  "event", "school_year", "cleaning_flags", "person_id",
+  "event", "school_year", "cleaning_flags", "person_id", ...UPLOAD_FIELD_COLUMNS,
 ]);
-// Columns that may be missing from the file entirely (dedup fills person_id later).
-const OPTIONAL_COLUMNS = new Set(["person_id"]);
+// Columns that may be missing from the file entirely (dedup fills person_id later; the
+// upload fields are added by the app).
+const OPTIONAL_COLUMNS = new Set<string>(["person_id", ...UPLOAD_FIELD_COLUMNS]);
+const PARTICIPANT_FILE_COLUMNS = [...PARTICIPANT_COLUMNS, ...UPLOAD_FIELD_COLUMNS];
 
 type Table = {
   rows: { line: number; get: (col: string) => string }[];
@@ -148,7 +159,7 @@ const list = (values: readonly string[]) => values.join(" / ");
 export function validateParticipants(text: string) {
   const issues: Issue[] = [];
   const rows: ParticipantRow[] = [];
-  const table = readTable(text, "participants", PARTICIPANT_COLUMNS, issues);
+  const table = readTable(text, "participants", PARTICIPANT_FILE_COLUMNS, issues);
   if (!table) return { rows, issues, ignored: [] as string[], recordIds: null };
 
   const seen = new Map<string, number>();
@@ -238,6 +249,9 @@ export function validateParticipants(text: string) {
       source_row: Number(sourceRow),
       cleaning_flags: flags.length ? flags.join(";") : null,
       person_id: opt("person_id"),
+      event_name: opt("event_name"),
+      sport_name: opt("sport_name"),
+      school_district: opt("school_district"),
     });
   }
 

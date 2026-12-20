@@ -1,6 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // The end-to-end tests build into their own folder (scripts/e2e.mjs), pointed at a local
+  // test database, so they never overwrite or get mixed up with the normal .next build.
+  distDir: process.env.NEXT_DIST_DIR || ".next",
   // Cache Components is off on purpose: every page reads the signed-in user's
   // session and shows student PII, so nothing should be prerendered or cached
   // on the server. All routes render per request.

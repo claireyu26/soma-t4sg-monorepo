@@ -6,7 +6,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import Papa from "papaparse";
-import { PARTICIPANT_COLUMNS } from "./contract";
+import { PARTICIPANT_COLUMNS, UPLOAD_FIELD_COLUMNS, type UploadFieldColumn } from "./contract";
+import { logError, logInfo } from "./log";
+import { applySavedOverrides, type RecordEdit, type RemovedRecord } from "./records";
 import { validateCandidates, validateParticipants, type CandidateRow, type Issue, type ParticipantRow } from "./validate";
 
 // Runs the repo's own Python steps (ingest/ then dedup/) on raw roster files, so the
@@ -31,6 +33,10 @@ export type PipelineOptions = {
   schoolYear?: string | null;
   /** Full school alias table for ingest (repo table + aliases added in the app). */
   aliasCsv?: string | null;
+  /** Event name / sport name / school district typed on the Upload page: stored on every new record. */
+  uploadFields?: Partial<Record<UploadFieldColumn, string | null>>;
+  /** Edits and deletions made on the Records page, re-applied to records from files uploaded again. */
+  overrides?: { edits: RecordEdit[]; removed: RemovedRecord[] };
 };
 
 export type PipelineResult = {
@@ -51,11 +57,18 @@ export type PipelineResult = {
   skipped: Issue[];
   /** Uploaded files ingest couldn't read, with the reason. */
   notImported: string[];
+  /** New rows that got a reviewer's earlier edit / were left out because a reviewer deleted them before. */
+  reappliedEdits: number;
+  reappliedDeletions: number;
+  /** Upload fields left blank this time but kept from the earlier upload of the same file name. */
+  keptUploadFields: KeptUploadField[];
 };
+
+export type KeptUploadField = { file: string; field: UploadFieldColumn; value: string };
 
 export function repoRoot(): string {
   const root = process.env.PIPELINE_ROOT ?? path.resolve(process.cwd(), "..");
-  if (!existsSync(path.join(root, "ingest")) || !existsSync(path.join(root, "dedup"))) {
+  if (!existsSync(/*turbopackIgnore: true*/ path.join(root, "ingest")) || !existsSync(/*turbopackIgnore: true*/ path.join(root, "dedup"))) {
     throw new Error(`Can't find the ingest/ and dedup/ folders in ${root}. Set PIPELINE_ROOT in .env.local.`);
   }
   return root;
@@ -68,7 +81,7 @@ export function repoAliasPath(): string {
 function pythonBin(root: string): string {
   if (process.env.PIPELINE_PYTHON) return process.env.PIPELINE_PYTHON;
   for (const p of [path.join(root, ".venv", "Scripts", "python.exe"), path.join(root, ".venv", "bin", "python")]) {
-    if (existsSync(p)) return p;
+    if (existsSync(/*turbopackIgnore: true*/ p)) return p;
   }
   return "python";
 }
@@ -108,6 +121,76 @@ export function versionKey(name: string): string {
     .replace(/\b(copy|final|updated|update|revised|new|latest|corrected)\b/g, " ")
     .replace(/[^a-z0-9]+/g, " ")
     .trim();
+}
+
+/** Fills the upload fields (event name, sport, district) on rows from this upload. Blank fields are left alone. */
+export function stampUploadFields(rows: ParticipantRow[], fields: PipelineOptions["uploadFields"]): ParticipantRow[] {
+  const set = UPLOAD_FIELD_COLUMNS.filter((c) => fields?.[c]);
+  if (set.length === 0) return rows;
+  return rows.map((r) => ({ ...r, ...Object.fromEntries(set.map((c) => [c, fields![c]])) }));
+}
+
+/**
+ * Upload fields (event name, sport, district) a re-uploaded file had last time. Used when the
+ * field is left blank on the re-upload, so fixing a roster and uploading it again doesn't wipe
+ * them. The value is the one most of the file's earlier rows had (a record edited on the
+ * Records page doesn't stop the rest keeping theirs); blank if most had none.
+ */
+export function earlierUploadFields(
+  fileNames: string[],
+  existing: ParticipantRow[],
+  fields: PipelineOptions["uploadFields"],
+): KeptUploadField[] {
+  const out: KeptUploadField[] = [];
+  for (const file of fileNames) {
+    const old = existing.filter((r) => fileOf(r.source_file) === file);
+    if (old.length === 0) continue;
+    for (const c of UPLOAD_FIELD_COLUMNS) {
+      if (fields?.[c]) continue;
+      const counts = new Map<string, number>();
+      for (const r of old) counts.set(r[c] ?? "", (counts.get(r[c] ?? "") ?? 0) + 1);
+      const [top] = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+      if (top[0]) out.push({ file, field: c, value: top[0] });
+    }
+  }
+  return out;
+}
+
+/**
+ * Fills upload fields left blank on this upload: a record that was in the app before keeps
+ * its own earlier value; a record new to the file gets the file's usual value (`kept`).
+ */
+export function applyKeptUploadFields(
+  rows: ParticipantRow[],
+  kept: KeptUploadField[],
+  existing: ParticipantRow[],
+  fields: PipelineOptions["uploadFields"],
+): ParticipantRow[] {
+  const blank = UPLOAD_FIELD_COLUMNS.filter((c) => !fields?.[c]);
+  if (blank.length === 0 || existing.length === 0) return rows;
+  const before = new Map(existing.map((r) => [r.record_id, r]));
+  return rows.map((r) => {
+    const prev = before.get(r.record_id);
+    const sameFile = prev && fileOf(prev.source_file) === fileOf(r.source_file);
+    const patch: Partial<ParticipantRow> = {};
+    for (const c of blank) {
+      if (r[c]) continue;
+      const value = sameFile ? prev[c] : kept.find((k) => k.file === fileOf(r.source_file) && k.field === c)?.value;
+      if (value) patch[c] = value;
+    }
+    return Object.keys(patch).length ? { ...r, ...patch } : r;
+  });
+}
+
+/** record_id -> role as written on the roster, from ingest's participants_raw_values.csv. */
+export function parseRawRoles(csv: string): Map<string, string> {
+  const { data } = Papa.parse<Record<string, string>>(csv.replace(/^\uFEFF/, ""), { header: true, skipEmptyLines: true });
+  const out = new Map<string, string>();
+  for (const r of data) {
+    const role = (r.role_raw ?? "").trim();
+    if (r.record_id && role) out.set(r.record_id, role.slice(0, 200));
+  }
+  return out;
 }
 
 /** For each new file, an existing file it looks like an older version of (different name, same versionKey). */
@@ -188,25 +271,73 @@ export function fillFileSchools(rows: ParticipantRow[], unmapped: Map<string, st
   });
 }
 
+const PYTHON_TIMEOUT_MS = 5 * 60_000;
+
+/** ingest's exit code when some files couldn't be read but the rest were (ingest/cli.py). */
+export const INGEST_SOME_FILES_FAILED = 2;
+
+/**
+ * Turns a failed Python run into a message for the user. Exported for tests.
+ * stderr is ours (Python tracebacks, setup errors), not row data, so its last lines are safe to show.
+ */
+export function pythonFailureMessage(step: string, bin: string, err: {
+  code?: number | string | null;
+  signal?: string | null;
+  killed?: boolean;
+  stderr?: string;
+  message?: string;
+}): string {
+  if (err.code === "ENOENT") return `Python wasn't found (${bin}). Set PIPELINE_PYTHON in .env.local.`;
+  if (err.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
+    return `The ${step} step wrote more output than expected. Try fewer files at a time.`;
+  }
+  if (err.killed && err.signal === "SIGTERM") {
+    if (step === "dedup") {
+      // Dedup compares every record in the app, so smaller uploads don't help.
+      return `Checking for duplicates took longer than ${PYTHON_TIMEOUT_MS / 60_000} minutes and was stopped. Nothing was changed. The app may hold more records than the duplicate check can handle: tell the app maintainers.`;
+    }
+    return `The ${step} step took longer than ${PYTHON_TIMEOUT_MS / 60_000} minutes and was stopped. Try fewer or smaller files at a time.`;
+  }
+  // SIGKILL from outside (not our timeout) almost always means the server ran out of memory.
+  if (err.signal === "SIGKILL" || err.code === 137) {
+    return `The server ran out of memory during the ${step} step. Try fewer or smaller files at a time (very large Excel files use a lot of memory).`;
+  }
+  const lastLines = (err.stderr ?? "").trim().split("\n").slice(-3).join(" ").trim();
+  // Without stderr, err.message is "Command failed: <python path> -m ingest <temp folder> ...":
+  // nothing useful for the user, so don't show it.
+  return `The ${step} step failed${lastLines ? `: ${lastLines}` : ` (exit code ${err.code ?? err.signal ?? "unknown"})`}.`;
+}
+
 async function python(bin: string, root: string, args: string[]): Promise<string> {
+  const step = args[1];
+  const started = Date.now();
   try {
-    const { stdout } = await run(bin, args, {
+    const { stdout, stderr } = await run(bin, args, {
       cwd: root,
-      timeout: 5 * 60_000,
+      timeout: PYTHON_TIMEOUT_MS,
       maxBuffer: 20 * 1024 * 1024,
       env: { ...process.env, PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" },
       windowsHide: true,
     });
+    if (stderr.trim()) logInfo("pipeline.python.stderr", { step, stderr: stderr.slice(-4000) });
     return stdout;
   } catch (e) {
-    const err = e as { code?: number | string; stdout?: string; stderr?: string };
-    // ingest exits 1 when some files couldn't be read but others were: not a failure.
-    if (args[1] === "ingest" && err.code === 1 && err.stdout) return err.stdout;
-    if (err.code === "ENOENT") {
-      throw new Error(`Python wasn't found (${bin}). Set PIPELINE_PYTHON in .env.local.`);
+    const err = e as { code?: number | string; signal?: string; killed?: boolean; stdout?: string; stderr?: string; message?: string };
+    // ingest exits 2 when some files couldn't be read but others were: not a failure. The
+    // unreadable files are listed in its output ("NOT IMPORTED ...").
+    if (step === "ingest" && err.code === INGEST_SOME_FILES_FAILED && err.stdout) {
+      if (err.stderr?.trim()) logInfo("pipeline.python.stderr", { step, stderr: err.stderr.slice(-4000) });
+      return err.stdout;
     }
-    // stderr is ours (Python tracebacks, setup errors), not row data, so it's safe to show.
-    throw new Error(`${args[1]} failed: ${(err.stderr || String(e)).trim().split("\n").slice(-3).join(" ")}`);
+    logError("pipeline.python", e, {
+      step,
+      code: err.code,
+      signal: err.signal,
+      killed: err.killed,
+      ms: Date.now() - started,
+      stderr: err.stderr?.slice(-4000),
+    });
+    throw new Error(pythonFailureMessage(step, bin, err));
   }
 }
 
@@ -253,6 +384,7 @@ export async function runPipeline(opts: PipelineOptions): Promise<PipelineResult
     let ingestLog = "";
     let report = "";
     let cleaned: { rows: ParticipantRow[]; issues: Issue[] } = { rows: [], issues: [] };
+    const keptUploadFields = earlierUploadFields(files.map((f) => f.name), existing, opts.uploadFields);
 
     // 1. Clean the new files.
     if (files.length > 0) {
@@ -263,6 +395,11 @@ export async function runPipeline(opts: PipelineOptions): Promise<PipelineResult
 
       const args = ["-m", "ingest", inDir, "--out", cleanDir];
       if (opts.schoolYear) args.push("--school-year", opts.schoolYear);
+      // The district also lets ingest read district-only abbreviations (BHS in Brockton).
+      // A district kept from the files' earlier upload counts too, when they all had the same one.
+      const keptDistricts = new Set(keptUploadFields.filter((k) => k.field === "school_district").map((k) => k.value));
+      const district = opts.uploadFields?.school_district || (keptDistricts.size === 1 ? [...keptDistricts][0] : "");
+      if (district) args.push("--district", district);
       if (opts.aliasCsv) {
         const aliasPath = path.join(work, "school_aliases.csv");
         await writeFile(aliasPath, opts.aliasCsv, "utf-8");
@@ -271,11 +408,15 @@ export async function runPipeline(opts: PipelineOptions): Promise<PipelineResult
       ingestLog = await python(bin, root, args);
       const cleanPath = path.join(cleanDir, "participants_clean.csv");
       report = await readFile(path.join(cleanDir, "cleaning_report.md"), "utf-8").catch(() => "");
-      if (existsSync(cleanPath)) {
+      if (existsSync(/*turbopackIgnore: true*/ cleanPath)) {
         const v = validateParticipants(await readFile(cleanPath, "utf-8"));
-        cleaned = { rows: fillFileSchools(v.rows, parseUnmappedSchools(report)), issues: v.issues };
+        const rawRoles = parseRawRoles(await readFile(path.join(cleanDir, "participants_raw_values.csv"), "utf-8").catch(() => ""));
+        const rows = fillFileSchools(v.rows, parseUnmappedSchools(report)).map((r) => ({ ...r, role_raw: rawRoles.get(r.record_id) ?? null }));
+        cleaned = { rows: applyKeptUploadFields(stampUploadFields(rows, opts.uploadFields), keptUploadFields, existing, opts.uploadFields), issues: v.issues };
       }
     }
+    const reapplied = applySavedOverrides(cleaned.rows, opts.overrides?.edits ?? [], opts.overrides?.removed ?? []);
+    cleaned = { ...cleaned, rows: reapplied.rows };
     const skipped = cleaned.issues.filter((i) => i.level === "error");
 
     // 2. Merge: uploaded and removed file names replace earlier rows.
@@ -303,6 +444,9 @@ export async function runPipeline(opts: PipelineOptions): Promise<PipelineResult
         .split("\n")
         .filter((l) => l.trim().startsWith("NOT IMPORTED"))
         .map((l) => l.trim().replace(/^NOT IMPORTED\s+/, "")),
+      reappliedEdits: reapplied.edited,
+      reappliedDeletions: reapplied.removed,
+      keptUploadFields: keptUploadFields.filter((k) => cleaned.rows.some((r) => fileOf(r.source_file) === k.file)),
     };
   });
 }

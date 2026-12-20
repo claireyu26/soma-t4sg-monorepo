@@ -9,6 +9,11 @@ const eslintConfig = defineConfig([
   globalIgnores([
     // Default ignores of eslint-config-next:
     ".next/**",
+    // Build and test output from npm run test:e2e.
+    ".next-e2e/**",
+    "playwright-report/**",
+    "test-results/**",
+    "e2e/.output/**",
     "out/**",
     "build/**",
     "next-env.d.ts",

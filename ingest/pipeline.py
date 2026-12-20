@@ -4,6 +4,8 @@ write outputs."""
 from __future__ import annotations
 
 import csv
+import sys
+import traceback
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -115,6 +117,7 @@ def _ingest_table(
     today: date,
     aliases: SchoolAliases,
     run: RunResult,
+    upload_district: str = "",
 ) -> None:
     result = SheetResult(source_file, config=cfg.name if cfg else "", header_row=sheet.source_row(layout.header_index))
     result.columns = dict(layout.how)
@@ -139,7 +142,7 @@ def _ingest_table(
     if info.event:
         result.above_table["event"] = info.event
     default_school = info.school or defaults.get("school", "")
-    district = cfg.district if cfg else ""
+    district = (cfg.district if cfg else "") or upload_district
 
     name_fields = ["full_name"] if "full_name" in layout.columns else ["first_name", "last_name"]
     ctx = FileContext(
@@ -189,6 +192,40 @@ def _ingest_file(
     school_year: str | None,
     today: date,
     run: RunResult,
+    district: str = "",
+) -> None:
+    """Imports one file. Any problem with it is recorded as "not imported" so the other
+    files in the folder still go in (one odd file must never sink the whole batch)."""
+    n_results, n_rows, n_raw, n_without = len(run.results), len(run.rows), len(run.raw_rows), len(run.tables_without_roster)
+    flags_before, unmapped_before = run.flag_counts.copy(), run.unmapped_schools.copy()
+    unmapped_files_before = {k: set(v) for k, v in run.unmapped_school_files.items()}
+    try:
+        _ingest_file_inner(path, rel, configs, aliases, school_year, today, run, district)
+    except Exception as e:  # noqa: BLE001 - reported per file, with the type, so it can be fixed
+        # Undo anything half-imported from this file, then report it.
+        del run.results[n_results:], run.rows[n_rows:], run.raw_rows[n_raw:], run.tables_without_roster[n_without:]
+        run.flag_counts, run.unmapped_schools = flags_before, unmapped_before
+        run.unmapped_school_files = defaultdict(set, unmapped_files_before)
+        # The traceback goes to stderr (server logs), not the report: it never holds row data
+        # by design, but stderr is where developers look.
+        traceback.print_exc(file=sys.stderr)
+        kind = "ran out of memory" if isinstance(e, MemoryError) else f"{type(e).__name__}"
+        run.results.append(SheetResult(
+            rel,
+            error=f"Unexpected problem reading this file ({kind}). The other files were imported. "
+            "Try saving it again as .xlsx or CSV UTF-8; if that doesn't help, send it to the team.",
+        ))
+
+
+def _ingest_file_inner(
+    path: Path,
+    rel: str,
+    configs: list[FormatConfig],
+    aliases: SchoolAliases,
+    school_year: str | None,
+    today: date,
+    run: RunResult,
+    district: str = "",
 ) -> None:
     try:
         cfg = match_by_file_name(path.name, configs)
@@ -210,7 +247,7 @@ def _ingest_file(
             without_roster.append(source_file)
             continue
         imported_any = True
-        _ingest_table(sheet, layout, source_file, cfg, multi_tab, rel, school_year, today, aliases, run)
+        _ingest_table(sheet, layout, source_file, cfg, multi_tab, rel, school_year, today, aliases, run, district)
 
     if not imported_any:
         run.results.append(SheetResult(
@@ -238,6 +275,7 @@ def run(
     school_year: str | None = None,
     today: date | None = None,
     write: bool = True,
+    district: str = "",
 ) -> RunResult:
     """Ingest every roster under input_dir. Raises ConfigError / AliasTableError for setup
     problems; problems with individual files are recorded in the result instead."""
@@ -261,7 +299,7 @@ def run(
         if path.suffix.lower() not in SUPPORTED_EXTS and path.suffix.lower() in ("", ".md", ".txt", ".toml", ".json"):
             continue  # notes or settings sitting next to the rosters, not rosters
         rel = path.relative_to(input_dir).as_posix()
-        _ingest_file(path, rel, configs, aliases, school_year, today, result)
+        _ingest_file(path, rel, configs, aliases, school_year, today, result, district.strip())
 
     errors = contract.validate_rows(contract.PARTICIPANT_COLUMNS, result.rows)
     if errors:  # a bug in ingest, not in the data

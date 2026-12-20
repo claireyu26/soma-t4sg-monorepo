@@ -1,14 +1,16 @@
 // Groups records into people and builds the final export. Pure functions.
 
-import { PARTICIPANT_COLUMNS } from "./contract";
+import { PARTICIPANT_COLUMNS, UPLOAD_FIELD_COLUMNS } from "./contract";
 import { pairId, type ActiveDecision } from "./decisions";
 import type { ParticipantRow } from "./validate";
 
 /**
- * Column order of final_export. Matches the contract for now (person_id last).
+ * Column order of final_export: the contract columns (ending in person_id), then the
+ * upload fields typed on the Upload page (event_name, sport_name, school_district).
+ * They go at the end so every column Tableau already uses keeps its position.
  * When Mia confirms the master workbook layout, reorder here; nothing else changes.
  */
-export const EXPORT_COLUMNS = PARTICIPANT_COLUMNS;
+export const EXPORT_COLUMNS = [...PARTICIPANT_COLUMNS, ...UPLOAD_FIELD_COLUMNS] as const;
 
 /**
  * person_id for a group, from the group's smallest record_id: rec_000123 -> per_000123.

@@ -1,7 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState, useTransition } from "react";
+import { fieldValue, MERGE_FIELDS } from "@/lib/merge";
 import type { QueuePair, QueueRecord } from "@/lib/queue";
+import type { ParticipantRow } from "@/lib/validate";
 import { bulkConfirmHigh, recordDecision, undoDecision } from "./actions";
 
 type Notice = { kind: "info" | "error"; text: string };
@@ -246,7 +249,11 @@ const FIELDS: Field[] = [
   { label: "School as written", get: (r) => r.school_raw ?? "", compare: false },
   { label: "County", get: (r) => r.county ?? "", compare: true },
   { label: "Student ID", get: (r) => r.student_id ?? "", compare: true },
-  { label: "Event", get: (r) => [r.event, r.school_year].filter(Boolean).join(", "), compare: false },
+  {
+    label: "Event",
+    get: (r) => [...new Set([r.event, r.event_name, r.sport_name].filter(Boolean))].concat(r.school_year ? [r.school_year] : []).join(", "),
+    compare: false,
+  },
   { label: "Source", get: (r) => `${r.source_file}, row ${r.source_row}`, compare: false },
   { label: "Cleaning flags", get: (r) => (r.cleaning_flags ?? "").split(";").filter(Boolean).join(", "), compare: false },
 ];
@@ -311,6 +318,24 @@ function PairCard({
         </table>
       </div>
       <p className="text-xs text-neutral-500">Highlighted rows differ between the two records.</p>
+      {(() => {
+        // Person-level fields that disagree: if these are the same person, a value has to be chosen.
+        const differing = MERGE_FIELDS.filter((f) => {
+          const a = fieldValue(pair.a as ParticipantRow, f.key);
+          const b = fieldValue(pair.b as ParticipantRow, f.key);
+          return a !== "" && b !== "" && a.toLowerCase() !== b.toLowerCase();
+        }).map((f) => f.label);
+        return differing.length > 0 ? (
+          <p className="rounded-md bg-neutral-50 p-2 text-xs text-neutral-700 dark:bg-neutral-900 dark:text-neutral-300">
+            {differing.join(", ")} {differing.length === 1 ? "differs" : "differ"}. If these are the same person, the export
+            keeps each record&apos;s own value unless you choose one on{" "}
+            <Link href="/merge" className="underline">
+              Merge conflicts
+            </Link>
+            .
+          </p>
+        ) : null;
+      })()}
 
       <div className="flex flex-wrap gap-3">
         <button

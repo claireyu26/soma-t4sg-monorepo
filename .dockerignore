@@ -13,3 +13,8 @@ app/.next
 **/tests
 app/test
 **/*.test.ts
+# Test output (npm run test:e2e)
+app/.next-e2e
+app/playwright-report
+app/test-results
+app/e2e/.output
