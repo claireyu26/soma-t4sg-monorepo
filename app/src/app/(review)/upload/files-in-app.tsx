@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { runAction } from "@/lib/client-errors";
 import { removeRosterFile } from "./roster-actions";
 
 export type FileSummary = { name: string; rows: number; tabs: number };
@@ -20,7 +21,7 @@ export function FilesInApp({ files, basedOnUploadId }: { files: FileSummary[]; b
     setBusy(name);
     setMessage(null);
     start(async () => {
-      const res = await removeRosterFile(name, basedOnUploadId);
+      const res = await runAction("upload.removeFile", () => removeRosterFile(name, basedOnUploadId));
       setBusy(null);
       setMessage(
         res.ok

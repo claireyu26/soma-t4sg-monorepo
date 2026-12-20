@@ -1,16 +1,23 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { applyChanges, fingerprintOf } from "./records";
+import type { ParticipantRow } from "./validate";
 import {
+  applyKeptUploadFields,
+  earlierUploadFields,
   fileOf,
   isSchoolYear,
   olderVersions,
   parseAttention,
   parseLeftOut,
+  parseRawRoles,
   parseUnmappedSchools,
+  pythonFailureMessage,
   rescore,
   runPipeline,
   safeFileName,
+  stampUploadFields,
   versionKey,
   type RosterFile,
 } from "./pipeline";
@@ -148,4 +155,111 @@ describe.skipIf(!hasPython)("runPipeline on the synthetic rosters", () => {
     expect(hit.length).toBeGreaterThan(0);
     expect(hit.every((p) => p.school_name === "Test Official School" && p.county === "Testcounty")).toBe(true);
   }, 120_000);
+
+  it("imports the readable files when one file in the batch is broken", async () => {
+    // Regression: ingest exits 2 for "some files failed", which used to fail the whole upload.
+    const broken: RosterFile = { name: "Broken roster.xlsx", data: new TextEncoder().encode("not really excel") };
+    const r = await runPipeline({ files: [...load([all[0]]), broken], existing: [] });
+    expect(r.newRowCount).toBeGreaterThan(0);
+    expect(r.notImported).toEqual([expect.stringContaining("Broken roster.xlsx")]);
+  }, 120_000);
+
+  it("stores the upload fields and the role as written on every new record", async () => {
+    const r = await runPipeline({
+      files: load(all),
+      existing: [],
+      uploadFields: { event_name: "Fall Games", sport_name: "Bowling", school_district: "Brockton" },
+    });
+    expect(r.participants.every((p) => p.event_name === "Fall Games" && p.sport_name === "Bowling" && p.school_district === "Brockton")).toBe(true);
+    expect(r.participants.some((p) => p.role_raw)).toBe(true);
+    // Kept rows keep their own values when another file is added without fields.
+    const [first, ...rest] = all;
+    const again = await runPipeline({ files: load([first]), existing: r.participants.filter((p) => fileOf(p.source_file) !== first) });
+    expect(again.participants.filter((p) => fileOf(p.source_file) !== first).every((p) => p.event_name === "Fall Games")).toBe(true);
+    expect(again.participants.filter((p) => fileOf(p.source_file) === first).every((p) => !p.event_name)).toBe(true);
+    expect(rest.length).toBeGreaterThan(0);
+  }, 180_000);
+
+  it("re-applies Records-page edits and deletions when a file is uploaded again", async () => {
+    const first = await runPipeline({ files: load([all[0]]), existing: [] });
+    const [a, b] = first.participants;
+    const again = await runPipeline({
+      files: load([all[0]]),
+      existing: first.participants,
+      overrides: {
+        edits: [{ record_id: a.record_id, fingerprint: fingerprintOf(a), changes: { role: "Athlete", grade: "9" } }],
+        removed: [
+          { record_id: b.record_id, fingerprint: fingerprintOf(b) },
+          // A deletion for a different student who once had this ID is ignored.
+          { record_id: a.record_id, fingerprint: "someone else|2000-01-01" },
+        ],
+      },
+    });
+    expect(again.reappliedEdits).toBe(1);
+    expect(again.reappliedDeletions).toBe(1);
+    expect(again.participants.find((p) => p.record_id === b.record_id)).toBeUndefined();
+    expect(again.participants.find((p) => p.record_id === a.record_id)).toEqual(applyChanges({ ...a }, { role: "Athlete", grade: "9" }));
+  }, 120_000);
+});
+
+describe("upload helpers", () => {
+  it("stampUploadFields fills only the fields given", () => {
+    const rows = [{ record_id: "r1", event_name: "Old" }] as never[];
+    expect(stampUploadFields(rows, { sport_name: "Bowling", event_name: "" })).toEqual([{ record_id: "r1", event_name: "Old", sport_name: "Bowling" }]);
+    expect(stampUploadFields(rows, undefined)).toBe(rows);
+  });
+  it("parseRawRoles reads ingest's raw-values file", () => {
+    const csv = "\uFEFFrecord_id,source_file,source_row,grade_raw,gender_raw,role_raw\nrec_1,a.csv,2,,,Teacher\nrec_2,a.csv,3,,,\n";
+    expect([...parseRawRoles(csv)]).toEqual([["rec_1", "Teacher"]]);
+  });
+});
+
+describe("pythonFailureMessage", () => {
+  it("explains timeouts, memory kills and a missing Python", () => {
+    expect(pythonFailureMessage("ingest", "py", { killed: true, signal: "SIGTERM" })).toMatch(/longer than 5 minutes/);
+    expect(pythonFailureMessage("dedup", "py", { killed: true, signal: "SIGTERM" })).toMatch(/duplicates took longer.*Nothing was changed/);
+    expect(pythonFailureMessage("ingest", "py", { signal: "SIGKILL" })).toMatch(/ran out of memory/);
+    expect(pythonFailureMessage("ingest", "py", { code: "ENOENT" })).toMatch(/Python wasn't found/);
+  });
+  it("shows the end of stderr, never the temp-folder command line", () => {
+    expect(pythonFailureMessage("dedup", "py", { code: 1, stderr: "Traceback\n  ...\nValueError: bad config" })).toBe(
+      "The dedup step failed: Traceback   ... ValueError: bad config.",
+    );
+    expect(pythonFailureMessage("ingest", "py", { code: 3, message: "Command failed: py -m ingest C:\\Temp\\x" })).toBe(
+      "The ingest step failed (exit code 3).",
+    );
+  });
+});
+
+
+describe("earlierUploadFields / applyKeptUploadFields", () => {
+  const row = (id: string, file: string, f: Partial<ParticipantRow> = {}) =>
+    ({ record_id: id, source_file: file, event_name: null, sport_name: null, school_district: null, ...f }) as ParticipantRow;
+
+  it("keeps fields left blank on re-upload: each record its own earlier value, new records the file's usual one", () => {
+    const existing = [
+      row("a", "r.csv", { event_name: "Winter Games", sport_name: null }), // edited on the Records page
+      row("b", "r.csv", { event_name: "Fall Games", sport_name: "Bowling" }),
+      row("c", "r.csv", { event_name: "Fall Games", sport_name: "Bowling" }),
+      row("d", "other.csv", { school_district: "Brockton" }),
+    ];
+    const kept = earlierUploadFields(["r.csv", "new.csv"], existing, {});
+    expect(kept).toEqual([
+      { file: "r.csv", field: "event_name", value: "Fall Games" },
+      { file: "r.csv", field: "sport_name", value: "Bowling" },
+    ]);
+    // Typed values win; only blank fields are filled.
+    expect(earlierUploadFields(["r.csv"], existing, { event_name: "Spring", sport_name: "Golf" })).toEqual([]);
+    const rows = [row("a", "r.csv"), row("b", "r.csv#Sheet1"), row("n", "r.csv"), row("m", "new.csv"), row("x", "r.csv", { event_name: "Own" })];
+    const out = applyKeptUploadFields(rows, kept, existing, {});
+    expect(out.map((r) => [r.event_name, r.sport_name])).toEqual([
+      ["Winter Games", null],
+      ["Fall Games", "Bowling"],
+      ["Fall Games", "Bowling"],
+      [null, null],
+      ["Own", "Bowling"],
+    ]);
+    // A typed field isn't touched, even when blank on a row.
+    expect(applyKeptUploadFields([row("b", "r.csv")], kept, existing, { event_name: "Spring" })[0].event_name).toBeNull();
+  });
 });

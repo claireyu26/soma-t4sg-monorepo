@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { requireReviewer } from "@/lib/auth";
 import { computeExport } from "@/lib/export-server";
+import { MERGE_RULES } from "@/lib/merge";
 import { createClient } from "@/lib/supabase/server";
 
 const PREVIEW_LIMIT = 100;
@@ -8,7 +9,7 @@ const PREVIEW_LIMIT = 100;
 export default async function ExportPage() {
   await requireReviewer();
   const supabase = await createClient();
-  const { participants, groups, conflicts, summary, pendingPairs, staleCount } = await computeExport(supabase);
+  const { participants, groups, conflicts, summary, pendingPairs, staleCount, mergeSettings, mergeSummary } = await computeExport(supabase);
 
   if (participants.length === 0) {
     return (
@@ -80,10 +81,32 @@ export default async function ExportPage() {
         </p>
       )}
 
+      {mergeSummary.conflicts > 0 && (
+        <section
+          className={`flex flex-col gap-1 rounded-lg border p-4 text-sm ${mergeSummary.unresolved > 0 ? "border-amber-300 bg-amber-50 text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100" : "border-neutral-200 dark:border-neutral-800"}`}
+        >
+          <h2 className="font-medium">
+            Merged records with different values: {mergeSummary.conflicts} field{mergeSummary.conflicts === 1 ? "" : "s"} across{" "}
+            {mergeSummary.people} {mergeSummary.people === 1 ? "person" : "people"}
+          </h2>
+          <p>
+            Default rule: <strong>{MERGE_RULES[mergeSettings.rule].label}</strong>
+            {mergeSettings.rule === "prefer_file" && mergeSettings.preferred_file ? ` (${mergeSettings.preferred_file})` : ""}.{" "}
+            {mergeSummary.manual} picked by hand.{" "}
+            {mergeSummary.unresolved > 0
+              ? `In ${mergeSummary.unresolved}, each record keeps its own value, so one person's rows disagree in the export.`
+              : "Every person gets one value on all their rows."}{" "}
+            <Link href="/merge" className="font-medium underline">
+              Review merge conflicts
+            </Link>
+          </p>
+        </section>
+      )}
+
       {conflicts.length > 0 && (
         <section className="flex flex-col gap-2 rounded-lg border border-red-300 bg-red-50 p-4 text-sm text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-100">
           <h2 className="font-medium">
-            {conflicts.length} conflict{conflicts.length === 1 ? "" : "s"} to resolve
+            {conflicts.length} decision conflict{conflicts.length === 1 ? "" : "s"} to resolve
           </h2>
           <p>
             These pairs were marked <strong>different people</strong>, but a chain of &ldquo;same person&rdquo; decisions

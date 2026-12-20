@@ -5,6 +5,7 @@ import { useMemo, useRef, useState, useTransition } from "react";
 import { MAX_UPLOAD_BYTES } from "@/lib/contract";
 import { compareDecisionsToData, fingerprint, type PastDecision } from "@/lib/decisions";
 import { checkDataset, type DatasetCheck, type Issue } from "@/lib/validate";
+import { reportClientError, runAction } from "@/lib/client-errors";
 import { uploadDataset, type UploadResult } from "./actions";
 
 const MAX_ISSUES_SHOWN = 50;
@@ -44,6 +45,12 @@ export function UploadForm({ pastDecisions }: { pastDecisions: PastDecision[] })
     try {
       const [p, c] = await Promise.all([files.participants.text(), files.candidates.text()]);
       setCheck(checkDataset(p, c));
+    } catch (e) {
+      const ref = reportClientError("upload.advanced.check", e);
+      setResult({
+        ok: false,
+        message: `Couldn't read the files. If you changed or moved them after choosing them, choose them again. (Reference: ${ref})`,
+      });
     } finally {
       setChecking(false);
     }
@@ -60,7 +67,7 @@ export function UploadForm({ pastDecisions }: { pastDecisions: PastDecision[] })
     fd.set("participants", files.participants);
     fd.set("candidates", files.candidates);
     startSaving(async () => {
-      const res = await uploadDataset(fd);
+      const res = await runAction("upload.advanced.save", () => uploadDataset(fd));
       setResult(res);
       if (res.ok) {
         setCheck(null);

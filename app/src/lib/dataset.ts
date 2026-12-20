@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { fetchAll } from "./db";
 import type { PastDecision } from "./decisions";
 import { repoAliasPath } from "./pipeline";
+import type { RecordChanges, RecordEdit, RemovedRecord } from "./records";
 import { mergedAliasCsv, parseAliasCsv, type Alias } from "./schools";
 import type { createClient } from "./supabase/server";
 import type { CandidateRow, ParticipantRow } from "./validate";
@@ -12,7 +13,7 @@ import type { CandidateRow, ParticipantRow } from "./validate";
 type Supabase = Awaited<ReturnType<typeof createClient>>;
 
 export const PARTICIPANT_SELECT =
-  "record_id, first_name, last_name, full_name_raw, name_key, dob, dob_is_estimated, dob_raw, grade, gender, role, school_name, school_raw, county, student_id, event, school_year, source_file, source_row, cleaning_flags, person_id";
+  "record_id, first_name, last_name, full_name_raw, name_key, dob, dob_is_estimated, dob_raw, grade, gender, role, school_name, school_raw, county, student_id, event, school_year, source_file, source_row, cleaning_flags, person_id, event_name, sport_name, school_district, role_raw, uploaded_at";
 
 /** The newest uploads.id, or null if nothing was ever uploaded. Saves check it hasn't changed. */
 export async function latestUploadId(supabase: Supabase): Promise<number | null> {
@@ -51,6 +52,27 @@ export async function loadRepoAliases(): Promise<{ csv: string; aliases: Alias[]
 export async function aliasCsvForIngest(supabase: Supabase): Promise<string> {
   const [{ csv, aliases }, added] = await Promise.all([loadRepoAliases(), loadAppAliases(supabase)]);
   return mergedAliasCsv(csv, aliases, added);
+}
+
+export type SavedEdit = RecordEdit & { changed_by: string; changed_at: string };
+export type SavedRemoval = RemovedRecord & { row_data: ParticipantRow; changed_by: string; changed_at: string };
+
+/** Edits and deletions made on the Records page (migration 0006). */
+export async function loadRecordOverrides(supabase: Supabase): Promise<{ edits: SavedEdit[]; removed: SavedRemoval[] }> {
+  const [edits, removed] = await Promise.all([
+    fetchAll<SavedEdit>((from, to) =>
+      supabase.from("record_edits").select("record_id, fingerprint, changes, changed_by, changed_at").order("record_id").range(from, to),
+    ),
+    fetchAll<SavedRemoval>((from, to) =>
+      supabase
+        .from("removed_records")
+        .select("record_id, fingerprint, row_data, changed_by, changed_at")
+        .order("changed_at", { ascending: false })
+        .order("record_id")
+        .range(from, to),
+    ),
+  ]);
+  return { edits: edits.map((e) => ({ ...e, changes: (e.changes ?? {}) as RecordChanges })), removed };
 }
 
 export type SaveResult = { ok: true } | { ok: false; message: string };

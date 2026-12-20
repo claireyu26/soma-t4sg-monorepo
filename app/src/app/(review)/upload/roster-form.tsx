@@ -2,8 +2,39 @@
 
 import Link from "next/link";
 import { useRef, useState, useTransition } from "react";
-import { MAX_ROSTER_BYTES } from "@/lib/contract";
+import { runAction } from "@/lib/client-errors";
+import { MAX_ROSTER_BYTES, MAX_UPLOAD_FIELD_LENGTH, UPLOAD_FIELD_COLUMNS, UPLOAD_FIELD_LABELS, type UploadFieldColumn } from "@/lib/contract";
 import { processRosters, type RosterResult } from "./roster-actions";
+
+const UPLOAD_FIELD_HINTS: Record<UploadFieldColumn, string> = {
+  event_name: "e.g. Fall Unified Games",
+  sport_name: "e.g. Bowling",
+  school_district: "e.g. Brockton",
+};
+
+/**
+ * Reads every chosen file now, so a file that can't be read is named in a clear message
+ * (instead of the whole request failing), and a file changed after this point doesn't
+ * break the upload. Chrome refuses to send a file that was edited or moved after it was
+ * picked, and OneDrive "online-only" files can fail to read.
+ */
+async function snapshot(files: File[]): Promise<{ ok: true; files: File[] } | { ok: false; message: string }> {
+  const out: File[] = [];
+  for (const f of files) {
+    try {
+      out.push(new File([await f.arrayBuffer()], f.name, { type: f.type, lastModified: f.lastModified }));
+    } catch {
+      return {
+        ok: false,
+        message:
+          `Couldn't read "${f.name}" from your computer. It may have been edited, moved or renamed after you chose it, ` +
+          "or it's an online-only OneDrive/SharePoint file that hasn't downloaded. Close it in Excel if it's open, remove it from " +
+          "the list (✕) and choose it again.",
+      };
+    }
+  }
+  return { ok: true, files: out };
+}
 
 const EXTENSIONS = [".xlsx", ".xlsm", ".csv", ".tsv", ".docx"];
 const ACCEPT = EXTENSIONS.join(",");
@@ -23,6 +54,11 @@ export function RosterForm({ hasData }: { hasData: boolean }) {
   const [pending, start] = useTransition();
   const [action, setAction] = useState<"preview" | "save" | null>(null);
   const [schoolYear, setSchoolYear] = useState("");
+  const [uploadFields, setUploadFields] = useState<Record<UploadFieldColumn, string>>({
+    event_name: "",
+    sport_name: "",
+    school_district: "",
+  });
   const [removeFiles, setRemoveFiles] = useState<string[]>([]);
 
   function add(list: FileList | File[] | null) {
@@ -66,14 +102,23 @@ export function RosterForm({ hasData }: { hasData: boolean }) {
       );
       if (!ok) return;
     }
-    const fd = new FormData();
-    for (const f of files) fd.append("rosters", f);
-    fd.set("schoolYear", schoolYear.trim());
-    for (const r of remove) fd.append("removeFiles", r);
-    if (save && result?.ok) fd.set("basedOnUploadId", String(result.basedOnUploadId));
+    const basedOn = save && result?.ok ? String(result.basedOnUploadId) : null;
     setAction(save ? "save" : "preview");
     start(async () => {
-      const res = await processRosters(fd, save);
+      const read = await snapshot(files);
+      if (!read.ok) {
+        setResult(read);
+        return;
+      }
+      const fd = new FormData();
+      for (const f of read.files) fd.append("rosters", f);
+      fd.set("schoolYear", schoolYear.trim());
+      for (const c of UPLOAD_FIELD_COLUMNS) fd.set(c, uploadFields[c].trim());
+      for (const r of remove) fd.append("removeFiles", r);
+      if (basedOn !== null) fd.set("basedOnUploadId", basedOn);
+      const res = await runAction(save ? "upload.save" : "upload.preview", () => processRosters(fd, save), {
+        files: files.map((f) => ({ ext: f.name.slice(f.name.lastIndexOf(".")).toLowerCase(), bytes: f.size })),
+      });
       setResult(res);
       if (res.ok && res.saved) {
         setFiles([]);
@@ -183,6 +228,32 @@ export function RosterForm({ hasData }: { hasData: boolean }) {
         {!yearOk && <span className="text-red-700 dark:text-red-300">Write it like 2025-26.</span>}
       </label>
 
+      <fieldset className="flex flex-col gap-2 text-sm">
+        <legend className="font-medium">Applied to every record in these files (optional)</legend>
+        <div className="flex flex-wrap gap-4">
+          {UPLOAD_FIELD_COLUMNS.map((c) => (
+            <label key={c} className="flex flex-col gap-1">
+              <span>{UPLOAD_FIELD_LABELS[c]}</span>
+              <input
+                value={uploadFields[c]}
+                maxLength={MAX_UPLOAD_FIELD_LENGTH}
+                onChange={(e) => {
+                  setUploadFields((cur) => ({ ...cur, [c]: e.target.value }));
+                  setResult(null);
+                }}
+                placeholder={UPLOAD_FIELD_HINTS[c]}
+                className="w-52 rounded-md border border-neutral-300 px-2 py-1 dark:border-neutral-700 dark:bg-neutral-900"
+              />
+            </label>
+          ))}
+        </div>
+        <span className="text-neutral-600 dark:text-neutral-400">
+          Saved on each record and exported as <code>event_name</code>, <code>sport_name</code> and{" "}
+          <code>school_district</code>. Upload files from different events or districts separately. The district also helps
+          match district-only school abbreviations (e.g. &ldquo;BHS&rdquo;).
+        </span>
+      </fieldset>
+
       {tooBig && <p className="text-sm text-red-700 dark:text-red-300">That&apos;s more than 50 MB. Upload the files in a few batches.</p>}
 
       <div className="flex flex-wrap gap-3">
@@ -255,6 +326,33 @@ function RosterReport({
         <Stat label="Unlikely, hidden (1-4)" value={s.scoreBands.low} />
         <Stat label="Schools" value={`${s.schoolCount} (+${s.rowsWithoutSchool} rows blank)`} />
       </dl>
+
+      {Object.keys(result.uploadFields).length > 0 && (
+        <p className="text-neutral-700 dark:text-neutral-300">
+          On every new record:{" "}
+          {Object.entries(result.uploadFields)
+            .map(([k, v]) => `${UPLOAD_FIELD_LABELS[k as UploadFieldColumn]} = "${v}"`)
+            .join(", ")}
+        </p>
+      )}
+
+      {result.keptUploadFields.length > 0 && (
+        <p className="text-neutral-700 dark:text-neutral-300">
+          Left blank, so kept from the earlier upload of the same file:{" "}
+          {result.keptUploadFields.map((k) => `${UPLOAD_FIELD_LABELS[k.field]} = "${k.value}" (${k.file})`).join(", ")}
+        </p>
+      )}
+
+      {(result.reappliedEdits > 0 || result.reappliedDeletions > 0) && (
+        <p className="rounded-lg border border-neutral-200 p-3 dark:border-neutral-800">
+          Kept earlier changes from the Records page:{" "}
+          {result.reappliedEdits > 0 && `${result.reappliedEdits} edited record${result.reappliedEdits === 1 ? "" : "s"} kept their edits`}
+          {result.reappliedEdits > 0 && result.reappliedDeletions > 0 && "; "}
+          {result.reappliedDeletions > 0 &&
+            `${result.reappliedDeletions} record${result.reappliedDeletions === 1 ? "" : "s"} deleted earlier ${result.reappliedDeletions === 1 ? "was" : "were"} left out again`}
+          . <Link href="/records" className="underline">See Records</Link>
+        </p>
+      )}
 
       {!result.saved && Object.keys(result.olderVersions).length > 0 && (
         <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-950 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
